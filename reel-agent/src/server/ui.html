@@ -1,0 +1,1355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rex Systems</title>
+<script>
+  // Set the theme before first paint: the saved choice, else the system setting.
+  (() => { let t; try { t = localStorage.getItem('rex.theme'); } catch {} document.documentElement.dataset.theme = t || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); })();
+</script>
+<style>
+  /* Tokens follow the dashboard-design skill: grey surfaces, one accent for selection, green for good, warm colours only where something needs attention. */
+  :root {
+    color-scheme: light;
+    --page: #ffffff; --card: #ffffff; --field: #ffffff; --soft: #f4f4f5;
+    --ink: #17171a; --ink2: #48484d; --muted: #66666d;
+    --line: rgb(0 0 0 / .075); --line2: rgb(0 0 0 / .14);
+    --side: #fafafa; --accent: #3e63dd; --ok: #0f7f57; --down: #d23f45; --warn: #c98a00; --tip: #1f2530;
+    --ok-ink: #0b6444; --warn-ink: #7a5400; --bad-ink: #a8262c;
+    --shadow: 0 1px 2px rgb(0 0 0 / .04), 0 1px 1px rgb(0 0 0 / .02);
+    --pop: 0 12px 32px -8px rgb(0 0 0 / .18), 0 0 0 1px rgb(0 0 0 / .06);
+    --glass: rgb(255 255 255 / .85);
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --r: 12px; --r2: 8px; font-size: 14px;
+  }
+  /* Dark mode is grey, not black: the page sits around 18% lightness and cards step up from it. */
+  :root[data-theme=dark] {
+    color-scheme: dark;
+    --page: #2b2b2e; --card: #343438; --field: #2f2f33; --soft: #3e3e43;
+    --ink: #ededf0; --ink2: #c6c6cc; --muted: #a2a2aa;
+    --line: rgb(255 255 255 / .09); --line2: rgb(255 255 255 / .18);
+    --side: #262629; --accent: #7f9bf5; --ok: #1c9468; --down: #e5646a; --warn: #e0a526; --tip: #18181b;
+    --ok-ink: #72d8ae; --warn-ink: #f1ca6c; --bad-ink: #ff9ca0;
+    --shadow: 0 1px 2px rgb(0 0 0 / .18), 0 1px 1px rgb(0 0 0 / .1);
+    --pop: 0 12px 32px -8px rgb(0 0 0 / .45), 0 0 0 1px rgb(255 255 255 / .08);
+    --glass: rgb(43 43 46 / .85);
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--page); color: var(--ink); font: 400 1rem/1.5 var(--sans); -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  b, strong { font-weight: 500; }
+  a { color: inherit; text-decoration-color: var(--line2); text-underline-offset: 3px; }
+  a:hover { color: var(--accent); text-decoration-color: currentColor; }
+  code { font: .9em ui-monospace, Menlo, monospace; background: var(--soft); padding: .1em .35em; border-radius: 5px; }
+  h1 { font: 600 1.6rem/1.2 var(--sans); margin: 0 0 1.25rem; letter-spacing: -.015em; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+  h2 { font-size: 1rem; font-weight: 500; margin: 0 0 .8rem; display: flex; align-items: center; gap: .5rem; }
+  p { margin: 0 0 .75rem; max-width: 72ch; }
+  .muted { color: var(--muted); }
+  .small { font-size: .93rem; }
+  .bad { color: var(--bad-ink); }
+
+  /* frame */
+  header { position: sticky; top: 0; z-index: 5; background: var(--glass); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); border-bottom: 1px solid var(--line); }
+  .bar, main { max-width: 2400px; margin: 0 auto; padding-inline: clamp(1rem, 3vw, 2.5rem); }
+  .bar { padding-block: .6rem; display: flex; align-items: center; gap: 1rem; }
+  .brand { font-weight: 600; font-size: 1.07rem; letter-spacing: -.01em; display: flex; align-items: center; gap: .6rem; text-decoration: none; color: var(--ink); }
+  .brand:hover { color: var(--ink); }
+  .brand i { width: .95rem; height: .95rem; border-radius: 50%; background: #D8452F; box-shadow: 3px 3px 0 #E8B43A; display: inline-block; }
+  nav { margin-left: auto; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--soft); }
+  nav a { display: flex; align-items: center; gap: .45rem; padding: .4rem .9rem; border-radius: 999px; text-decoration: none; color: var(--muted); font-weight: 500; }
+  svg { stroke-width: 1.2; }
+  nav a svg { width: 16px; height: 16px; flex: none; }
+  nav a:hover { color: var(--ink); }
+  nav a.on, .tabs a.on, .seg label:has(input:checked) { background: color-mix(in srgb, var(--accent) 8%, var(--card)); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .theme { flex: none; display: flex; align-items: center; gap: .7rem; padding: .4rem; border: 0; border-radius: 999px; background: none; color: var(--muted); font-weight: 500; cursor: pointer; }
+  .theme:hover { color: var(--ink); background: var(--soft); }
+  .theme svg { width: 16px; height: 16px; flex: none; }
+  .theme .sun, :root[data-theme=dark] .theme .moon { display: none; } :root[data-theme=dark] .theme .sun { display: block; }
+  main { padding-block: 1.75rem 5rem; }
+  .back { font-size: .93rem; margin-bottom: .9rem; color: var(--muted); }
+  .back a { text-decoration: none; }
+  .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
+  .head h1 { margin-bottom: 0; }
+  .tip { position: relative; flex: none; width: 1.3rem; height: 1.3rem; padding: 0; border-radius: 50%; border: 1px solid var(--line2); background: none; color: var(--muted); font: 500 .8rem/1 var(--sans); cursor: help; }
+  .tip:hover, .tip:focus-visible { color: var(--ink); border-color: var(--muted); }
+  .tip::after { content: attr(data-tip); position: absolute; z-index: 8; top: calc(100% + .5rem); left: -.5rem; width: max-content; max-width: min(24rem, 72vw); padding: .6rem .75rem; border-radius: var(--r2); background: var(--tip); color: #fff; font: 400 .93rem/1.45 var(--sans); letter-spacing: 0; text-align: left; white-space: normal; box-shadow: var(--pop); opacity: 0; visibility: hidden; transition: opacity .12s; pointer-events: none; }
+  .tip:hover::after, .tip:focus::after { opacity: 1; visibility: visible; }
+
+  /* surfaces */
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 1.15rem; margin-bottom: 1rem; box-shadow: var(--shadow); }
+  a.card { display: block; text-decoration: none; color: inherit; transition: border-color .12s, box-shadow .12s; }
+  a.card:hover { color: inherit; border-color: var(--line2); box-shadow: var(--pop); }
+  details.card > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+  details.card > summary::-webkit-details-marker { display: none; }
+  details.card > summary::after { content: ""; width: .45rem; height: .45rem; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); margin-right: .25rem; }
+  details.card[open] > summary::after { transform: rotate(-135deg); }
+  .empty { text-align: center; padding: 3rem 1.25rem; }
+  .empty svg { width: 2rem; height: 2rem; color: var(--muted); margin-bottom: .6rem; }
+  .empty h2 { display: block; } .empty p { max-width: 28rem; margin-inline: auto; }
+  .note { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ok-ink); border-radius: var(--r2); padding: .7rem .9rem; margin-bottom: 1rem; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(26rem, 100%), 1fr)); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+  .cols > * { margin: 0; min-width: 0; }
+
+  /* controls */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.6rem; padding: 0 1rem; border-radius: var(--r2); border: 1px solid var(--line2); background: var(--card); font-weight: 500; cursor: pointer; text-decoration: none; color: var(--ink); box-shadow: var(--shadow); transition: background .12s, border-color .12s, filter .12s; white-space: nowrap; }
+  .btn:hover { color: var(--ink); background: var(--soft); }
+  .btn.primary { background: var(--ink); border-color: var(--ink); color: var(--page); }
+  .btn.primary:hover { background: var(--ink); color: var(--page); filter: brightness(1.3); }
+  .btn.go { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .btn.go:hover { background: var(--ok); color: #fff; filter: brightness(1.1); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+  .btn.wide { width: 100%; }
+  .btn.big { min-height: 3.1rem; }
+  .btn.quiet { border-color: transparent; background: none; box-shadow: none; color: var(--muted); } .btn.quiet:hover { background: var(--soft); color: var(--bad-ink); }
+  .row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+  /* Status chips are grey with a coloured dot. Only "needs you" and "stopped" get a tint. */
+  .pill { display: inline-flex; align-items: center; gap: .4rem; padding: .12rem .6rem; border-radius: 999px; font: 500 .86rem/1.5 var(--sans); letter-spacing: 0; background: var(--soft); color: var(--ink2); white-space: nowrap; }
+  .pill.running::before, .pill.done::before, .pill.todo::before, .pill.failed::before, .pill.approved::before, .pill.published::before, .pill.attributed::before, .pill.unverified::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: var(--muted); flex: none; }
+  .pill.running::before { background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }
+  .pill.done::before, .pill.approved::before { background: var(--ok); }
+  .pill.published::before { background: none; box-shadow: inset 0 0 0 1.5px var(--ok); }
+  .pill.todo, .pill.attributed { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn-ink); } .pill.todo::before, .pill.attributed::before { background: var(--warn); border-radius: 2px; }
+  .pill.failed, .pill.unverified { background: color-mix(in srgb, var(--down) 13%, transparent); color: var(--bad-ink); } .pill.failed::before, .pill.unverified::before { background: var(--down); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+  @keyframes pulse { 50% { opacity: .25; } }
+  .err { background: color-mix(in srgb, var(--down) 10%, transparent); border: 1px solid color-mix(in srgb, var(--down) 35%, transparent); color: var(--bad-ink); border-radius: var(--r2); padding: .75rem .95rem; margin-bottom: 1rem; white-space: pre-wrap; }
+  .count { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .chip { display: inline-flex; align-items: center; gap: .45rem; padding: .35rem .8rem; border-radius: 999px; border: 1px solid var(--line2); background: var(--card); text-decoration: none; font-weight: 500; }
+  .chip:hover { color: var(--ink); background: var(--soft); }
+
+  /* videos */
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.75rem; }
+  .kpi { margin: 0; padding: .9rem 1rem 1rem; display: grid; gap: .2rem; }
+  .kpi .k { display: flex; align-items: center; gap: .55rem; color: var(--muted); }
+  .kpi .k svg { width: 16px; height: 16px; padding: 5px; box-sizing: content-box; border-radius: 7px; background: var(--soft); color: var(--ink2); }
+  .kpi .v { font: 600 2rem/1.15 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: .5rem; }
+  .kpi .v i { width: .5rem; height: .5rem; border-radius: 2px; background: var(--warn); }
+  .kpi .b { font-size: .93rem; color: var(--muted); min-height: 1.4em; }
+  .kpi.on, .kpi.on:hover { background: color-mix(in srgb, var(--accent) 6%, var(--card)); border-color: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; }
+  .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r2); background: var(--soft); margin: 0 0 1.5rem; max-width: 100%; }
+  .tabs a, .tabs button { padding: .35rem .85rem; border-radius: 6px; text-decoration: none; color: var(--muted); font-weight: 500; white-space: nowrap; }
+  .tabs button { border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; font-size: inherit; }
+  .tabs button[aria-selected=true] { background: color-mix(in srgb, var(--accent) 8%, var(--card)); color: var(--ink); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+  .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tabs.wide { overflow-x: auto; margin-bottom: 1.1rem; }
+  .scripthead { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-bottom: 1.1rem; }
+  .scripthead .push { margin-left: auto; }
+  .panel > .card { max-width: 60rem; }
+  .beats .eyebrow { margin-bottom: .35rem; }
+  section { margin-bottom: 2rem; }
+  .videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); gap: 1rem; }
+  .video { position: relative; padding: 0; margin: 0; overflow: hidden; transition: border-color .12s, box-shadow .12s; }
+  .video:hover { border-color: var(--line2); box-shadow: var(--pop); }
+  .video > a { display: block; text-decoration: none; color: inherit; } .video > a:hover { color: inherit; }
+  .video .del { position: absolute; right: .45rem; top: .45rem; width: 2.4rem; height: 2.4rem; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--card); color: var(--muted); box-shadow: 0 1px 4px rgb(0 0 0 / .25); cursor: pointer; }
+  .video .del svg { width: 16px; height: 16px; } .video .del:hover { color: var(--bad-ink); }
+  .video .thumb { position: relative; display: block; width: 100%; aspect-ratio: 9/16; background: var(--soft) center/cover; }
+  .video .thumb .pill { position: absolute; left: .55rem; top: .55rem; background: var(--card); color: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / .25); }
+  .video .len { position: absolute; right: .55rem; bottom: .55rem; background: rgb(0 0 0 / .62); color: #fff; font: 500 .86rem/1.5 var(--sans); padding: 0 .4rem; border-radius: 5px; font-variant-numeric: tabular-nums; }
+  .video .meta { display: block; padding: .65rem .8rem .8rem; }
+  .video b { display: block; overflow-wrap: anywhere; line-height: 1.3; margin-bottom: .1rem; }
+  .video .meta .small { display: block; }
+  .video .thumb video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  .video .prog { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: .3rem; padding: 1rem; text-align: center; background: rgb(0 0 0 / .55); color: #fff; }
+  .video .prog b { margin: .3rem 0 0; } .video .prog .spinner { width: 1.4rem; height: 1.4rem; margin: 0; }
+  .video .prog i { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--w); background: var(--accent); transition: width .6s; }
+  @media (hover: hover) { .video .del { opacity: 0; transition: opacity .12s; } .video:hover .del, .video .del:focus-visible { opacity: 1; } }
+  .sechint { margin: -.5rem 0 .8rem; }
+  details.shelf { margin-bottom: 2rem; } details.shelf > summary { cursor: pointer; width: fit-content; display: flex; align-items: center; gap: .5rem; font-weight: 500; margin-bottom: .8rem; border-radius: 4px; list-style: none; }
+  details.shelf > summary::-webkit-details-marker { display: none; }
+  details.shelf > summary::after { content: ""; width: .4rem; height: .4rem; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-left: .2rem; }
+  details.shelf[open] > summary::after { transform: rotate(45deg); }
+
+  /* drop */
+  .drop { position: relative; border: 1px dashed var(--line2); border-radius: var(--r); padding: 2.25rem 1rem; text-align: center; background: var(--card); cursor: pointer; display: block; transition: border-color .12s, background .12s; }
+  .drop svg { display: block; width: 16px; height: 16px; box-sizing: content-box; margin: 0 auto .7rem; padding: 9px; border-radius: 9px; background: var(--soft); color: var(--ink2); stroke-width: 1.5; }
+  .drop:hover { border-color: var(--muted); }
+  .drop.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--card)); }
+  .drop.has { border-style: solid; border-color: color-mix(in srgb, var(--ok) 50%, transparent); } .drop.has svg { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok-ink); }
+  .drop input { position: absolute; opacity: 0; pointer-events: none; }
+  .meter { height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; margin: .9rem auto 0; max-width: 18rem; }
+  .meter i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .2s; border-radius: 3px; }
+
+  /* form */
+  .field { display: grid; gap: .35rem; margin-bottom: 1rem; }
+  .field > span { font-weight: 500; color: var(--ink2); }
+  input[type=text], select, textarea { width: 100%; min-height: 2.6rem; padding: .5rem .75rem; border-radius: var(--r2); border: 1px solid var(--line2); background: var(--field); transition: border-color .12s, box-shadow .12s; }
+  input[type=text]:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+  ::placeholder { color: var(--muted); opacity: .75; }
+  select { appearance: none; padding-right: 2.2rem; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 1.05rem) 50%, calc(100% - .75rem) 50%; background-size: .3rem .3rem; background-repeat: no-repeat; cursor: pointer; }
+  textarea { min-height: 4.5rem; resize: vertical; }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; border-radius: var(--r2); background: var(--soft); }
+  .seg label { display: grid; place-items: center; text-align: center; min-height: 2.2rem; padding: .25rem .4rem; border-radius: 6px; line-height: 1.25; font-weight: 500; cursor: pointer; color: var(--muted); }
+  .seg label:hover { color: var(--ink); }
+  .seg input { position: absolute; opacity: 0; }
+  .seg label:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .7rem 0; border-top: 1px solid var(--line); cursor: pointer; line-height: 1.4; }
+  .toggle:first-of-type { border-top: 0; }
+  .toggle input { appearance: none; width: 2.6rem; height: 1.5rem; border-radius: 999px; background: var(--line2); position: relative; flex: none; cursor: pointer; transition: background .15s; }
+  .toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: calc(1.5rem - 4px); height: calc(1.5rem - 4px); border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgb(0 0 0 / .3); }
+  .toggle input:checked { background: var(--accent); } .toggle input:checked::after { transform: translateX(1.1rem); }
+  .toggle input:disabled { opacity: .45; cursor: not-allowed; }
+  .btn:focus-visible, .del:focus-visible, a:focus-visible, .tip:focus-visible, .star:focus-visible, .toggle input:focus-visible, input[type=checkbox]:focus-visible, .seg label:has(input:focus-visible), .drop:has(input:focus-visible), summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* steps */
+  .steps { list-style: none; margin: 0; padding: 0; }
+  .steps li { display: grid; grid-template-columns: 1.8rem 1fr auto; gap: .7rem; align-items: start; padding: .75rem 0; border-top: 1px solid var(--line); line-height: 1.4; }
+  .steps li:first-child { border-top: 0; }
+  .steps li > :last-child { font-variant-numeric: tabular-nums; }
+  .dot { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 1.5px solid var(--line2); display: grid; place-items: center; font-size: .86rem; font-weight: 500; color: var(--muted); background: var(--field); }
+  li.done .dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+  li.kept .dot { background: var(--soft); border-color: transparent; }
+  li.now .dot { border-color: var(--accent); border-top-color: transparent; animation: spin .9s linear infinite; }
+  li.wait { color: var(--muted); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .log { font: .86rem/1.5 ui-monospace, Menlo, monospace; color: var(--muted); white-space: pre-wrap; word-break: break-word; max-height: 12rem; overflow: auto; margin: .75rem 0 0; padding: .75rem; background: var(--soft); border-radius: var(--r2); }
+
+  /* review */
+  .review { display: grid; gap: 1.25rem; }
+  .player { background: #000; border-radius: 16px; overflow: hidden; aspect-ratio: 9/16; max-height: 78vh; margin: 0 auto; width: 100%; max-width: 400px; box-shadow: var(--pop); }
+  .player video { width: 100%; height: 100%; display: block; }
+  .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .6rem; margin: 0; }
+  .facts div { border: 1px solid var(--line); border-radius: var(--r2); padding: .6rem .8rem; }
+  .facts dt { font-size: .93rem; color: var(--muted); } .facts dd { margin: 0; font-weight: 600; font-size: 1.3rem; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .facts.tight { grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr)); gap: .45rem; } .facts.tight div { padding: .45rem .65rem; } .facts.tight dd { font-size: 1.05rem; }
+  .under { margin: .15rem 0 1.1rem; }
+  .flow { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0; padding: 0; color: var(--muted); font-size: .93rem; }
+  .flow li { display: flex; align-items: center; gap: .4rem; white-space: nowrap; }
+  .flow li + li::before { content: ""; width: 1.1rem; height: 1px; background: var(--line2); margin-right: .1rem; }
+  .flow span { width: 1.25rem; height: 1.25rem; border-radius: 50%; border: 1.5px solid var(--line2); display: grid; place-items: center; font-size: .75rem; font-weight: 600; }
+  .flow .done { color: var(--ink2); } .flow .done span { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .flow .now { color: var(--ink); font-weight: 500; } .flow .now span { border-color: var(--accent); color: var(--accent); }
+  .linkbtn { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; } .linkbtn:hover { color: var(--ink); }
+  details.card > summary > span:first-child { display: grid; gap: .1rem; }
+  details.card > form { margin-top: 1rem; }
+
+  /* scripts */
+  .ideas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(30rem, 100%), 1fr)); gap: 1rem; margin-bottom: 1rem; }
+  .ideas > * { margin: 0; }
+  .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); gap: .6rem; }
+  .rows > * { margin: 0; }
+  .ask { display: flex; align-items: center; gap: .6rem; margin-bottom: 1.5rem; max-width: 56rem; }
+  .ask input { flex: 1; min-width: 0; }
+  .eyebrow { margin: 0 0 .2rem; font-size: .86rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .idea { display: flex; flex-direction: column; padding: 1.25rem; }
+  .idea h2 { display: block; font-size: 1.3rem; font-weight: 600; line-height: 1.25; letter-spacing: -.015em; margin: 0; }
+  .idea .hookline { margin: .9rem 0 .7rem; padding-left: .8rem; border-left: 2px solid var(--line2); font-size: 1.14rem; line-height: 1.4; font-weight: 500; }
+  .idea .story { margin: 0 0 .8rem; color: var(--muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .idea:has(.more[open]) .story { -webkit-line-clamp: unset; }
+  .more { margin-bottom: 1rem; }
+  .more summary { cursor: pointer; color: var(--muted); font-size: .93rem; width: fit-content; border-radius: 4px; }
+  .more summary:hover { color: var(--ink); }
+  .idea dl { margin: .7rem 0 0; display: grid; grid-template-columns: 5.5rem 1fr; gap: .4rem .9rem; }
+  .idea dt { color: var(--muted); } .idea dd { margin: 0; }
+  .idea .acts { margin-top: auto; }
+  .idea.swapping { opacity: .5; pointer-events: none; }
+  .star { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 0; background: none; font-size: 1.3rem; line-height: 1; cursor: pointer; color: var(--muted); }
+  .star.bin svg { width: 16px; height: 16px; display: block; margin: auto; } .star.bin:hover { color: var(--bad-ink); } .star:disabled { opacity: .35; cursor: not-allowed; }
+  .star.on { color: var(--warn); } .star:hover { background: var(--soft); }
+  .scriptrow { display: flex; align-items: center; gap: .5rem; } .scriptrow a { flex: 1; min-width: 0; text-decoration: none; color: inherit; }
+  .scriptrow h2 { display: block; }
+  .card.scriptrow { padding: .75rem .5rem .75rem 1.1rem; } .card.scriptrow:hover { border-color: var(--line2); }
+  .hookline { font-weight: 500; font-size: 1.07rem; }
+  .beats { list-style: none; margin: 0; padding: 0; counter-reset: beat; }
+  .beats li { counter-increment: beat; display: grid; grid-template-columns: 1.5rem 1fr; gap: .5rem; padding: .75rem 0; border-top: 1px solid var(--line); }
+  .beats li:first-child { border-top: 0; }
+  .beats li::before { content: counter(beat); color: var(--muted); padding-top: .65rem; font-variant-numeric: tabular-nums; }
+  .beats textarea { min-height: 0; font-size: 1.14rem; line-height: 1.45; field-sizing: content; }
+  .beats .aside { margin-top: .35rem; }
+  .checks { list-style: none; margin: 0; padding: 0; }
+  .checks li { display: grid; grid-template-columns: 1.5rem 1fr; gap: .5rem; padding: .55rem 0; border-top: 1px solid var(--line); line-height: 1.4; }
+  .checks li:first-child { border-top: 0; }
+  .checks .mark { width: 1.3rem; height: 1.3rem; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; font-weight: 600; margin-top: .05rem; }
+  .checks .pass .mark { color: var(--muted); } .checks .fail .mark { background: color-mix(in srgb, var(--warn) 22%, transparent); color: var(--warn-ink); }
+  .factlist { margin: 0; padding: 0; list-style: none; columns: 30rem; column-gap: 2.5rem; }
+  .factlist li { padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; break-inside: avoid; }
+  .chat { max-height: 22rem; overflow: auto; margin-bottom: .75rem; display: flex; flex-direction: column; gap: .5rem; }
+  .chat p { margin: 0; padding: .5rem .8rem; border-radius: 14px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chat .you { align-self: flex-end; background: var(--ink); color: var(--page); border-bottom-right-radius: 4px; }
+  .chat .rex { align-self: flex-start; background: var(--soft); border-bottom-left-radius: 4px; }
+  .prompter { background: #101012; color: #f3f3f5; border-radius: var(--r); padding: 2rem 1.5rem; font-size: clamp(24px, 4.5vw, 40px); line-height: 1.35; font-weight: 500; max-width: 60rem; margin-inline: auto; }
+  .prompter p { margin: 0 0 1.4em; max-width: none; } .prompter p:last-child { margin: 0; }
+  .plabel { display: block; opacity: .6; font-weight: 400; font-size: max(.5em, 11px); }
+  .pbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-bottom: 1rem; }
+  .pbar .back { margin: 0; } .pbar .seg { min-width: min(24rem, 100%); }
+  .pbar .speed { display: flex; align-items: center; gap: .5rem; } .pbar input[type=range] { accent-color: var(--accent); width: 8rem; }
+  /* The whole-script and auto-scroll views take over the window, so the script gets every pixel. */
+  .pwrap.whole, .pwrap.scroll { position: fixed; inset: 0; z-index: 7; background: var(--page); display: flex; flex-direction: column; padding: .75rem clamp(.75rem, 2vw, 1.5rem) calc(.75rem + env(safe-area-inset-bottom)); }
+  .pwrap.whole .pbar, .pwrap.scroll .pbar { margin-bottom: .75rem; }
+  .pwrap.whole .prompter, .pwrap.scroll .prompter { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; }
+  .pwrap.whole .prompter { overflow: auto; padding: 1.25rem 1.5rem; line-height: 1.28; column-fill: auto; column-gap: 2.2em; column-rule: 1px solid rgb(255 255 255 / .12); overflow-wrap: anywhere; }
+  .pwrap.whole .prompter p { margin: 0 0 .7em; break-inside: avoid; }
+  .pwrap.scroll .prompter { overflow-y: auto; padding-block: 30vh 70vh; }
+  .pwrap.scroll .prompter > div { max-width: 60rem; margin-inline: auto; }
+  /* Above my phone: the phone leans on the middle of the screen, so the words stay in a narrow column at the top, over its lens, and the controls go down the left side. */
+  .pwrap.phone { --side: 15rem; position: fixed; inset: 0; z-index: 7; background: #101012; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 0 .75rem calc(.75rem + env(safe-area-inset-bottom)); }
+  .pwrap.phone .prompter { order: -1; flex: none; box-sizing: border-box; width: min(14em, 100vw - 2 * var(--side)); height: var(--room); margin: 0; padding: calc(var(--room) * .3) 0 var(--room); border-radius: 0; line-height: 1.3; text-align: center; text-wrap: balance; overflow-y: auto; overflow-wrap: anywhere; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 25%); mask-image: linear-gradient(transparent, #000 25%); }
+  .pwrap.phone .prompter p { margin-bottom: .8em; }
+  .pwrap.phone .pbar { position: absolute; left: .75rem; top: 50%; transform: translateY(-50%); width: 13rem; max-height: calc(100% - 1.5rem); overflow-y: auto; box-sizing: border-box; flex-flow: column; align-items: stretch; gap: .7rem; margin: 0; padding: 1rem; background: var(--page); border-radius: var(--r); }
+  .pwrap.phone .pbar > * { flex: none; } .pwrap.phone .pbar .seg { min-width: 0; grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  .pwrap.phone .pbar .speed { flex-wrap: wrap; justify-content: space-between; gap: .25rem; } .pwrap.phone .pbar input[type=range] { width: 100%; margin: 0; }
+  @media (max-width: 720px) {
+    .pwrap.phone { --side: .75rem; }
+    .pwrap.phone .pbar { position: static; transform: none; width: 100%; max-height: 50%; }
+  }
+  #nt { min-height: 60vh; max-width: 60rem; display: block; font: 1rem/1.6 ui-monospace, Menlo, monospace; padding: 1rem; border-radius: var(--r); }
+
+  /* tests */
+  .scroll { overflow-x: auto; }
+  table.nums { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .nums th, .nums td { padding: .55rem .7rem; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  .nums thead th { border-top: 0; vertical-align: bottom; color: var(--muted); font-weight: 500; }
+  .nums th:first-child { text-align: left; font-weight: 400; white-space: normal; line-height: 1.3; }
+  .nums tbody tr:hover { background: color-mix(in srgb, var(--soft) 70%, transparent); }
+  .nums td.best { font-weight: 600; } .nums td.best::before { content: "●"; color: var(--ok); font-size: .6em; vertical-align: .2em; margin-right: .4em; }
+  .share { display: grid; grid-template-columns: 1fr auto; gap: .15rem 1rem; padding: .45rem 0; font-variant-numeric: tabular-nums; }
+  .share i { grid-column: 1 / -1; height: 3px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--w), color-mix(in srgb, var(--line) 70%, transparent) var(--w)); }
+  .takes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(26rem, 100%), 1fr)); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+  .take { margin: 0; }
+  .tk-head { display: flex; justify-content: space-between; align-items: start; gap: .6rem; }
+  .tk-title { font-size: 1.05rem; }
+  .tk-bar { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin: .8rem 0 .2rem; }
+  .tk-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .6s; }
+  .tk-rows { display: grid; gap: .45rem; margin-top: .7rem; }
+  .tk-row { display: flex; align-items: center; gap: .7rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: var(--r2); text-decoration: none; }
+  a.tk-row:hover { border-color: var(--line2); color: inherit; }
+  .tk-row.ghost { border-style: dashed; opacity: .65; }
+  .tk-thumb { flex: none; width: 2.1rem; aspect-ratio: 9/16; border-radius: 6px; background: var(--soft) center/cover; display: grid; place-items: center; color: var(--muted); font-weight: 600; }
+  .tk-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .tk-what .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tk-fit { margin-top: .7rem; } .tk-fit summary { cursor: pointer; color: var(--muted); display: flex; align-items: center; gap: .4rem; }
+  .tk-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .5rem; }
+  .versions { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+  .version { margin: 0; display: flex; flex-direction: column; gap: .45rem; padding: .7rem; }
+  .version .thumb { width: 100%; aspect-ratio: 9/16; border-radius: var(--r2); background: var(--soft) center/cover; display: block; }
+  .version .btn { width: 100%; }
+  .pick { display: grid; grid-template-columns: auto 3rem 1fr; gap: .7rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .pick:first-of-type { border-top: 0; }
+  .pick .thumb { width: 3rem; aspect-ratio: 9/16; border-radius: 6px; background: var(--soft) center/cover; }
+  .pick input[type=checkbox] { width: 1.2rem; height: 1.2rem; }
+  .pick input[type=text] { min-height: 2.2rem; margin-top: .25rem; }
+  .verdict h2 { font-size: 1.2rem; font-weight: 600; margin-bottom: .3rem; }
+  .verdict h2::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--line2); flex: none; }
+  .verdict.clear h2::before { background: var(--ok); } .verdict.close h2::before, .verdict.thin h2::before { background: var(--warn); border-radius: 2px; }
+  .spinner { display: inline-block; width: 1rem; height: 1rem; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: spin .9s linear infinite; vertical-align: -.15rem; margin-right: .4rem; }
+
+  /* waiting and messages */
+  .sk { border-radius: var(--r2); margin-bottom: 1rem; background: var(--soft); animation: pulse 1.4s ease-in-out infinite; }
+  #toast { position: fixed; left: 50%; bottom: 1.5rem; z-index: 9; transform: translateX(-50%); opacity: 0; pointer-events: none; background: var(--tip); color: #fff; padding: .55rem 1rem; border-radius: 999px; font-weight: 500; box-shadow: var(--pop); transition: opacity .15s; }
+  #toast.on { opacity: 1; }
+
+  @media (min-width: 820px) {
+    .review { grid-template-columns: minmax(300px, 400px) 1fr; align-items: start; gap: 1.75rem; }
+    .review > :first-child { position: sticky; top: 4.5rem; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
+    .two.script { grid-template-columns: minmax(0, 1.5fr) minmax(18rem, 1fr); max-width: 90rem; } .two.script > :last-child { position: sticky; top: 1.25rem; }
+  }
+  @media (min-width: 1500px) {
+    .review > :last-child { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.25rem; align-items: start; }
+  }
+  /* From tablet width up the navigation is a sidebar on the left; on a phone it stays a bar at the bottom. */
+  @media (min-width: 641px) {
+    header { position: fixed; inset: 0 auto 0 0; width: 15rem; background: var(--side); -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; border-right: 1px solid var(--line); overflow-y: auto; }
+    .bar { max-width: none; margin: 0; padding: 1.25rem .75rem; flex-direction: column; align-items: stretch; gap: 1.5rem; min-height: 100%; }
+    .theme { margin-top: auto; padding: .55rem .7rem; border-radius: var(--r2); }
+    .brand { padding: 0 .7rem; }
+    nav { margin: 0; padding: 0; flex-direction: column; gap: 2px; border-radius: 0; background: none; }
+    nav a { padding: .55rem .7rem; border-radius: var(--r2); gap: .7rem; }
+    nav a:hover { background: var(--soft); }
+    main { margin: 0 0 0 15rem; }
+    .review > :first-child { top: 1.75rem; }
+  }
+  @media (min-width: 641px) and (max-width: 960px) {
+    header { width: 4.25rem; }
+    .bar { padding-inline: .6rem; align-items: center; }
+    .brand { padding: 0; font-size: 0; gap: 0; }
+    nav a { padding: .7rem; } nav a span, .theme span { display: none; }
+    .theme { padding: .7rem; }
+    main { margin-left: 4.25rem; }
+  }
+  @media (max-width: 640px) {
+    :root { font-size: 16px; }
+    .small, .pill, .back, .kpi .b, .facts dt, .tip::after { font-size: .85rem; }
+    h1 { font-size: 1.5rem; }
+    main { padding-block: 1.25rem calc(6rem + env(safe-area-inset-bottom)); }
+    header { background: var(--page); -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .bar { justify-content: center; position: relative; }
+    .theme { position: absolute; right: .75rem; } .theme span { display: none; } .theme svg { width: 20px; height: 20px; }
+    nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; margin: 0; padding: .35rem .5rem calc(.35rem + env(safe-area-inset-bottom)); border-radius: 0; gap: 0; background: var(--glass); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); border-top: 1px solid var(--line); }
+    nav a { flex: 1; flex-direction: column; gap: .15rem; padding: .4rem 0; font-size: .72rem; border-radius: 10px; }
+    nav a svg { width: 20px; height: 20px; }
+    nav a.on { background: none; box-shadow: none; color: var(--accent); }
+    #toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpi .v { font-size: 1.6rem; }
+    .ask { flex-wrap: wrap; } .ask input { flex-basis: 100%; }
+    .videos { grid-template-columns: repeat(2, 1fr); gap: .75rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    li.now .dot { border-top-color: var(--accent); } .spinner { border-top-color: currentColor; }
+  }
+</style>
+</head>
+<body>
+<header><div class="bar">
+  <a class="brand" href="#/"><i></i>Rex Systems</a>
+  <nav aria-label="Main">
+    <a href="#/ideas" data-tab="ideas" title="Ideas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3z"/></svg><span>Ideas</span></a>
+    <a href="#/scripts" data-tab="scripts" title="Scripts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l5 5v13H6z"/><path d="M14 3v5h5M9.5 13h6M9.5 17h6"/></svg><span>Scripts</span></a>
+    <a href="#/record" data-tab="record" title="Record"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg><span>Record</span></a>
+    <a href="#/" data-tab="videos" title="Videos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/></svg><span>Videos</span></a>
+    <a href="#/tests" data-tab="tests" title="Tests"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><span>Tests</span></a>
+  </nav>
+  <button class="theme" id="theme" type="button" title="Switch between light and dark" aria-label="Switch between light and dark">
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/></svg>
+    <span></span>
+  </button>
+</div></header>
+<div id="toast" role="status"></div>
+<main id="app" aria-live="polite"></main>
+
+<script>
+const $ = (sel, el = document) => el.querySelector(sel);
+const app = $('#app');
+{
+  const root = document.documentElement, btn = $('#theme');
+  const label = () => { $('span', btn).textContent = root.dataset.theme === 'dark' ? 'Light mode' : 'Dark mode'; };
+  btn.onclick = () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('rex.theme', root.dataset.theme); } catch {} label(); };
+  label();
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const api = async (path, opts) => {
+  const res = await fetch('/api/' + path, opts && {...opts, headers: {'content-type': 'application/json'}, body: opts.body && JSON.stringify(opts.body)});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+};
+const secs = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s < 10 ? s.toFixed(1) : Math.round(s)} s`);
+const STEPS = [
+  ['transcribe', 'Transcribe', 'Turn the speech into timed words'],
+  ['cut', 'Clean cut', 'Remove pauses, fillers and retakes'],
+  ['direct', 'Direct', 'Decide what is on screen for each line'],
+  ['stage', 'Stage the cartoon', 'Write a cartoon for this video, look at its frames and fix them'],
+  ['matte', 'Cut out the speaker', 'Separate you from the background, in the scenes that need it'],
+  ['composite', 'Animate and composite', 'Render the picture'],
+  ['sfx', 'Sound', 'Mix effects and music under your voice'],
+];
+let timer = null, upload = null, defaults = null, lastHash = null, toastTimer = null;
+const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  video: svg('<rect x="3" y="4" width="18" height="16" rx="3"/><path d="m10 9 5 3-5 3z"/>'),
+  upload: svg('<path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>'),
+  check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>'),
+  chart: svg('<path d="M5 20V10M12 20V4M19 20v-7"/>'),
+  eye: svg('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>'),
+  scissors: svg('<circle cx="6" cy="6.5" r="2.5"/><circle cx="6" cy="17.5" r="2.5"/><path d="M8.2 7.8 20 18M8.2 16.2 20 6"/>'),
+  bin: svg('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>'),
+  send: svg('<path d="M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5z"/>'),
+};
+const SKELETON = '<div class="sk" style="width:11rem;height:2.2rem"></div><div class="sk" style="width:min(32rem,90%);height:1rem"></div><div class="sk" style="height:9rem"></div><div class="sk" style="height:9rem"></div>';
+const tip = (text) => `<button type="button" class="tip" data-tip="${esc(text)}" aria-label="${esc(text)}">?</button>`;
+const toast = (text) => { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2200); };
+
+/* ---------- settings form (Record and Review share it) ---------- */
+function settingsForm(s, locked) {
+  s = {music: true, musicLevel: 14, style: 'graphics', ...s};
+  const seg = (name, opts, off) => `<div class="seg" role="radiogroup">${opts.map(([v, l]) => `<label><input type="radio" name="${name}" value="${v}" ${String(s[name]) === v ? 'checked' : ''} ${off ? 'disabled' : ''}>${l}</label>`).join('')}</div>`;
+  const tog = (name, label, hint, off) => `<label class="toggle"><span><b>${label}</b><br><span class="muted small">${hint}</span></span><input type="checkbox" name="${name}" ${s[name] ? 'checked' : ''} ${off ? 'disabled' : ''}></label>`;
+  return `
+    <div class="field"><span>Cut tightness</span>${seg('tightness', [['natural', 'Natural'], ['tight', 'Tight'], ['very-tight', 'Very tight']], locked)}</div>
+    <div class="field"><span>Animation amount</span>${seg('animation', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], locked)}</div>
+    ${locked ? '' : '<input type="hidden" name="style" value="archive">'}
+    <div class="field"><span>Layouts</span><div class="seg" role="radiogroup">${[['cutout', 'Green screen + no cam'], ['mixed', 'Plus full screen + split']].map(([v, l]) => `<label><input type="radio" name="speaker" value="${v}" ${(s.speaker ?? 'mixed') === v ? 'checked' : ''} ${locked ? 'disabled' : ''}>${l}</label>`).join('')}</div></div>
+    ${locked ? '<p class="muted small">This edit uses a hand-timed animation, so the cut and the animation amount are fixed.</p>' : ''}
+    ${tog('removeFillers', 'Remove filler words', 'Cut "um" and "uh"', locked)}
+    ${tog('captions', 'Captions', 'Word-by-word highlight')}
+    ${tog('punchIns', 'Punch-in zooms', 'Zoom in on emphasis', locked)}
+    ${tog('sfx', 'Sound effects', 'Whooshes, pops and stamps under your voice')}
+    <div class="field" style="margin-top:.6rem"><span>Sound effect volume</span>${seg('sfxLevel', [['12', 'Quiet'], ['8', 'Normal'], ['4', 'Loud']])}</div>
+    ${tog('music', 'Music', 'A track from assets/music, turned down while you speak')}
+    <div class="field" style="margin-top:.6rem"><span>Music volume</span>${seg('musicLevel', [['20', 'Quiet'], ['14', 'Normal'], ['9', 'Loud']])}</div>`;
+}
+function readSettings(form) {
+  const f = new FormData(form), on = (n) => !!form.elements[n]?.checked;
+  return {tightness: f.get('tightness') ?? undefined, animation: f.get('animation') ?? undefined, style: f.get('style') ?? undefined, speaker: f.get('speaker') ?? undefined, removeFillers: on('removeFillers'), captions: on('captions'), punchIns: on('punchIns'), sfx: on('sfx'), sfxLevel: Number(f.get('sfxLevel') ?? 8), music: on('music'), musicLevel: Number(f.get('musicLevel') ?? 14)};
+}
+
+/* ---------- Videos: every video, as drafts and published ---------- */
+const day = (t) => new Date(t).toLocaleDateString([], {dateStyle: 'medium'});
+const isPublished = (r) => !!r.job?.publishedAt && !r.live;
+// A video with no job was rendered outside the app (a preview or an experiment): it can be watched, but there is nothing to approve.
+const statusOf = (r) => r.live ? ['running', 'Editing'] : !r.job ? ['', r.hasFinal ? 'Preview' : 'No edit'] : r.job.publishedAt ? ['published', 'Published'] : r.job.approved ? ['approved', 'Approved'] : r.job.status === 'failed' ? ['failed', 'Stopped'] : r.hasFinal ? ['todo', 'To review'] : ['', 'No edit'];
+// A video's folder is a slug. Show the script's title, and which version of the take it is, instead.
+const pretty = (slug) => { const t = slug.replace(/[-_]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
+async function namer() {
+  const a = await api('autopilot').catch(() => null), byRun = new Map(), byScript = new Map((a?.scripts ?? []).map((x) => [x.id, x.title]));
+  for (const p of a?.productions ?? []) p.versions.forEach((v, i) => byRun.set(v.run, {title: p.title, sub: p.versions.length + (p.toCome || 0) > 1 ? `Version ${'ABCD'[i] ?? i + 1} · ${v.label}` : ''}));
+  return (r) => byRun.get(r.name) ?? {title: byScript.get(r.job?.script) ?? pretty(r.name), sub: ''};
+}
+// Which step a running edit is on, and how far through it.
+const stepNow = (r) => {
+  const from = Math.max(0, STEPS.findIndex(([k]) => k === r.job.from)), i = STEPS.findIndex(([k], n) => n >= from && !r.job.steps[k]);
+  if (i < 0) return null;
+  const pct = (r.log || []).map((l) => l.match(new RegExp(`^\\[${STEPS[i][0]}\\].*?(\\d+)%`))).filter(Boolean).pop();
+  return {i, title: STEPS[i][1], pct: pct ? Number(pct[1]) : null};
+};
+async function listScreen(filter) {
+  const [{runs, busy}, name] = await Promise.all([api('runs'), namer()]);
+  const kind = (r) => statusOf(r)[0];
+  const outside = runs.filter((r) => !r.job && !r.live), mine = runs.filter((r) => r.job || r.live);
+  const published = mine.filter(isPublished).sort((a, b) => b.job.publishedAt - a.job.publishedAt);
+  const review = mine.filter((r) => ['todo', 'failed'].includes(kind(r))), stopped = review.filter((r) => kind(r) === 'failed').length;
+  const editing = mine.filter((r) => r.live), approved = mine.filter((r) => kind(r) === 'approved'), other = mine.filter((r) => kind(r) === '');
+  const week = mine.filter((r) => r.job?.startedAt > Date.now() - 7 * 864e5).length;
+  const card = (r) => { const [cls, label] = statusOf(r), n = name(r), enc = encodeURIComponent(r.name), at = r.live && r.job ? stepNow(r) : null; return `
+    <div class="card video" ${r.hasFinal && !r.live ? `data-preview="/media/${enc}/final.mp4?v=${r.version}"` : ''}><a href="#/edit/${enc}">
+      <span class="thumb" ${r.hasFinal ? `style="background-image:url(/media/${enc}/thumb.jpg?v=${r.version})"` : ''}>${at ? `<span class="prog"><span class="spinner"></span><b>${at.title}</b><span class="small">Step ${at.i + 1} of ${STEPS.length}${at.pct != null ? ` · ${at.pct}%` : ''}</span><i style="--w:${Math.round(100 * (at.i + (at.pct ?? 0) / 100) / STEPS.length)}%"></i></span>` : ''}<span class="pill ${cls}">${label}</span>${r.cut && !at ? `<span class="len">${secs(r.cut.seconds)}</span>` : ''}</span>
+      <span class="meta"><b>${esc(n.title)}</b>${n.sub ? `<span class="small">${esc(n.sub)}</span>` : ''}
+      <span class="muted small">${isPublished(r) ? `Published ${day(r.job.publishedAt)}` : r.job ? day(r.job.startedAt) : 'Made outside the app'}</span></span>
+    </a>${r.live ? '' : `<button class="del" data-delvideo="${esc(r.name)}" aria-label="Delete ${esc(n.title)}" title="Delete this video">${ICON.bin}</button>`}</div>`; };
+  const section = (title, list, hint) => list.length ? `<section><h2>${title}<span class="count">${list.length}</span></h2>${hint ? `<p class="muted small sechint">${hint}</p>` : ''}<div class="videos">${list.map(card).join('')}</div></section>` : '';
+  let shelfOpen = false; try { shelfOpen = localStorage.getItem('rex.videos.outside') === '1'; } catch {}
+  const shelf = outside.length ? `<details class="shelf" ${shelfOpen ? 'open' : ''}><summary>Previews and experiments<span class="count">${outside.length}</span>${tip('Videos rendered outside the app, such as style previews. They can be watched and deleted, but not approved, posted or re-edited.')}</summary><div class="videos">${outside.map(card).join('')}</div></details>` : '';
+  // The four numbers are also the filters. "To review" is the one that needs the creator, so it is marked when it is not zero.
+  const kpi = (key, icon, label, n, base, flag) => `<a class="card kpi ${filter === key ? 'on' : ''}" href="#/${filter === key ? '' : key}" ${filter === key ? 'aria-current="true"' : ''}>
+    <span class="k">${icon}${label}</span><span class="v">${n}${flag && n ? '<i title="Waiting for you"></i>' : ''}</span><span class="b">${base}</span></a>`;
+  const none = {review: 'Nothing to review', editing: 'Nothing is being edited', published: 'Nothing published yet', drafts: 'No drafts'}[filter];
+  const shown = {review, editing, published, drafts: mine.filter((r) => !isPublished(r))}[filter];
+  app.innerHTML = `
+    <div class="head"><h1>Videos${tip('Every video made here. Open one to watch it, approve it, post it to Instagram or YouTube, or ask for changes.')}</h1>
+    ${runs.length ? '<a class="btn primary" href="#/record">Upload a take</a>' : ''}</div>
+    <div id="err"></div>
+    ${runs.length ? `
+    <div class="kpis">
+      ${kpi('', ICON.video, 'Videos', mine.length, week ? `${week} this week` : '')}
+      ${kpi('review', ICON.eye, 'To review', review.length, stopped ? `<span class="bad">▲ ${stopped} stopped</span>` : review.length ? 'Waiting for you' : 'All caught up', true)}
+      ${kpi('editing', ICON.scissors, 'Editing', editing.length, '')}
+      ${kpi('published', ICON.send, 'Published', published.length, published.length ? `last ${day(published[0].job.publishedAt)}` : '')}
+    </div>
+    ${shown ? (shown.length ? `<div class="videos">${shown.map(card).join('')}</div>` : `<div class="card empty">${ICON.video}<h2>${none}</h2><a class="btn" href="#/">All videos</a></div>`)
+      : section('To review', review, 'Watch each one, then approve it or ask for changes.') + section('Editing', editing) + section('Ready to post', approved, 'Approved. Open one to post it to Instagram.') + section('No edit', other) + section('Published', published) + shelf}` : `<div class="card empty">${ICON.video}<h2>No videos yet</h2><p class="muted">Upload a raw take and the edit is made for you: cut, captions, animation and sound.</p><a class="btn primary" href="#/record">Upload a take</a></div>`}
+`;
+  app.querySelectorAll('[data-delvideo]').forEach((b) => (b.onclick = async () => {
+    try { if (await deleteVideo(b.dataset.delvideo)) route(); } catch (x) { flash(x); }
+  }));
+  const box = $('details.shelf', app);
+  if (box) box.ontoggle = () => { try { localStorage.setItem('rex.videos.outside', box.open ? '1' : '0'); } catch {} };
+  // Resting the pointer on a card plays the video, without sound.
+  if (matchMedia('(hover: hover)').matches && !matchMedia('(prefers-reduced-motion: reduce)').matches) app.querySelectorAll('.video[data-preview]').forEach((c) => {
+    let t;
+    c.onmouseenter = () => { t = setTimeout(() => { const v = document.createElement('video'); v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true; v.src = c.dataset.preview; $('.thumb', c).prepend(v); }, 350); };
+    c.onmouseleave = () => { clearTimeout(t); $('video', c)?.remove(); };
+  });
+  // While an edit runs the list refreshes itself, but not in the middle of a preview.
+  const again = () => { timer = setTimeout(() => ($('.video video', app) ? again() : route()), 3000); };
+  if (busy) again();
+}
+async function deleteVideo(name) {
+  if (!confirm(`Delete the video "${name}"? It comes off this list. Its folder is moved to .trash/runs in the app's folder on this computer, so it can be put back by hand. Anything already posted stays on Instagram.`)) return false;
+  await api('runs/' + encodeURIComponent(name), {method: 'DELETE'});
+  toast('Video deleted');
+  return true;
+}
+
+/* ---------- Record: upload a take ---------- */
+let testKind = 'opening';
+async function recordScreen() {
+  if (!defaults) defaults = (await api('runs')).defaults;
+  const ready = (await api('autopilot')).scripts, picked = $('#script')?.value ?? ready[0]?.id ?? '';
+  app.innerHTML = `
+    <h1>Record${tip('Upload your raw take. Retakes and pauses are fine, the edit removes them.')}</h1>
+    <div id="err"></div>
+    <form id="f"><div class="two">
+      <div>
+        <label class="drop ${upload ? 'has' : ''}" id="drop">
+          <input type="file" id="file" accept="video/*,.mov,.mp4,.m4v,.webm,.mkv">
+          ${upload ? ICON.check : ICON.upload}
+          <b id="dropTitle">${upload ? esc(upload.label) : 'Choose a video'}</b><br>
+          <span class="muted small" id="dropHint">${upload ? 'Uploaded. Choose another to replace it.' : 'or drop it here · mp4, mov, m4v, webm, mkv'}</span>
+          <div class="meter" id="meter" hidden><i></i></div>
+        </label>
+        <div class="field" style="margin-top:1rem"><span>Which script is this a take of?</span><select id="script">${ready.map((r) => `<option value="${esc(r.id)}" ${r.id === picked ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}<option value="" ${picked ? '' : 'selected'}>None, just edit this take</option></select>
+          <span class="muted small" id="scriptHint" style="font-weight:400"></span></div>
+        <div class="field" id="testField"><span>What should the versions test?</span><div class="seg" role="radiogroup">
+          <label><input type="radio" name="testKind" value="opening" ${testKind === 'opening' ? 'checked' : ''}>The opening animation</label>
+          <label><input type="radio" name="testKind" value="hook" ${testKind === 'hook' ? 'checked' : ''}>The opening line</label></div></div>
+        <div class="field" id="nameField"><span>Name of this edit</span><input type="text" name="name" id="name" maxlength="40" value="${esc(upload?.name ?? '')}" placeholder="for example monday-hook"></div>
+      </div>
+      <div class="card"><h2>Editing settings</h2>${settingsForm(defaults, false)}</div>
+    </div>
+    <button class="btn primary wide big" id="go" ${upload ? '' : 'disabled'}>Start the edit</button>
+    <p class="muted small" style="margin-top:.6rem">A one-minute take takes roughly 8 minutes on this machine. You can leave this page; the edit keeps running.</p>
+    </form>`;
+  const drop = $('#drop'), file = $('#file'), err = $('#err');
+  const scriptChanged = () => { const on = !!$('#script').value; $('#nameField').hidden = on; $('#name').required = !on; $('#testField').hidden = !on;
+    $('#scriptHint').textContent = on ? (testKind === 'opening' ? 'The first opening line you say is edited in the archive style. The app picks the three opening animations that fit this story best, out of eight, and makes a version with each. They become a test you can post from the Tests page.' : 'The take is cut into one version per opening. Each is edited, and they are tested against each other, with nothing more for you to do. Skip an opening or say one of your own and the video is still made.') : ready.length ? '' : 'Scripts appear here once their three openings are written.'; };
+  $('#script').onchange = scriptChanged; scriptChanged();
+  app.querySelectorAll('[name=testKind]').forEach((r) => (r.onchange = () => { testKind = r.value; scriptChanged(); }));
+  const send = (f) => {
+    if (!f) return;
+    err.innerHTML = ''; $('#go').disabled = true; $('#meter').hidden = false;
+    $('#dropTitle').textContent = f.name; $('#dropHint').textContent = 'Uploading…';
+    const x = new XMLHttpRequest();
+    x.open('PUT', '/api/upload?filename=' + encodeURIComponent(f.name));
+    x.upload.onprogress = (e) => { if (e.lengthComputable) $('#meter i').style.width = (100 * e.loaded / e.total) + '%'; };
+    x.onload = () => {
+      const d = JSON.parse(x.responseText || '{}');
+      if (x.status !== 200) { err.innerHTML = `<div class="err">${esc(d.error || 'The upload failed.')}</div>`; $('#dropHint').textContent = 'Choose a video'; $('#meter').hidden = true; return; }
+      upload = {id: d.upload, label: f.name, name: $('#name').value || d.suggestedName};
+      recordScreen();
+    };
+    x.onerror = () => { err.innerHTML = '<div class="err">The upload failed. Is the app still running?</div>'; };
+    x.send(f);
+  };
+  file.onchange = () => send(file.files[0]);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); send(e.dataTransfer.files[0]); };
+  $('#f').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      if ($('#script').value) { await api('productions', {method: 'POST', body: {upload: upload.id, script: $('#script').value, test: testKind, settings: readSettings(e.target)}}); upload = null; location.hash = '#/tests'; return; }
+      const {name} = await api('runs', {method: 'POST', body: {upload: upload.id, name: $('#name').value, settings: readSettings(e.target)}});
+      upload = null; location.hash = '#/edit/' + encodeURIComponent(name);
+    } catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
+}
+
+/* ---------- one edit: progress while it runs, review when done ---------- */
+let changesOpen = null;
+async function editScreen(name) {
+  const [r, title, all] = await Promise.all([api('runs/' + encodeURIComponent(name)), namer(), api('runs').catch(() => ({runs: []}))]);
+  if (r.live) return progressView(r, title(r));
+  // The other videos still waiting for a review, so they can be gone through one after another.
+  const queue = all.runs.filter((x) => statusOf(x)[0] === 'todo' && x.name !== r.name);
+  const can = r.hasFinal && r.job;
+  const [ig, yt] = can ? await Promise.all([api('instagram').catch((x) => ({error: x.message})), api('youtube').catch((x) => ({error: x.message}))]) : [null, null];
+  reviewView(r, ig, title(r), queue, yt);
+  if (r.posting || r.postingYoutube) timer = setTimeout(route, 3000);
+}
+
+/* ---------- posting to Instagram ---------- */
+const IG_STAGES = {uploading: 'Sending the video to Instagram', processing: 'Instagram is processing the video', publishing: 'Publishing the Reel'};
+const when = (t) => new Date(t).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'});
+function instagramCard(r, ig) {
+  const post = r.job.instagram, enc = encodeURIComponent(r.name);
+  const wrap = (inner) => `<div class="card" id="ig"><h2>Post to Instagram</h2>${inner}</div>`;
+  if (r.posting) return wrap(`<ol class="steps">${Object.entries(IG_STAGES).map(([key, title], i, all) => {
+    const at = all.findIndex(([k]) => k === post.status), cls = i < at ? 'done' : i === at ? 'now' : 'wait';
+    return `<li class="${cls}"><span class="dot">${i < at ? '✓' : i === at ? '' : i + 1}</span><span><b>${title}</b></span><span class="muted small">${i === at ? 'working' : ''}</span></li>`; }).join('')}</ol>
+    <p class="muted small" style="margin:.6rem 0 0">This takes a minute or two. You can leave this page.</p>`);
+  const current = post?.status === 'published' && post.version === r.version;
+  const posted = post?.status === 'published' ? `<p>${current ? 'Posted' : 'An earlier version was posted'}${post.trial ? ' as a trial reel' : ''} ${when(post.finishedAt)}${post.username ? ` as @${esc(post.username)}` : ''}.${post.permalink ? ` <a href="${esc(post.permalink)}" target="_blank" rel="noopener">View on Instagram</a>` : ''}</p>` : '';
+  if (current) return wrap(posted + (post.caption ? `<p class="muted small" style="white-space:pre-wrap;margin:0">${esc(post.caption)}</p>` : ''));
+  const failed = post?.status === 'failed' ? `<div class="err"><b>The last post did not go through.</b>\n${esc(post.error || '')}</div>` : '';
+  if (!ig || ig.error) return wrap(posted + failed + `<div class="err"><b>Instagram did not accept the connection.</b>\n${esc(ig?.error || 'Could not check it.')}</div><p class="muted small" style="margin:0">If the token has expired, generate a new one in the Meta App Dashboard, put it in <code>.env</code> and restart the app.</p>`);
+  if (!ig.connected) return wrap(posted + failed + (ig.canConnect
+    ? `<p class="muted small">Connect a Business or Creator account to post this video as a Reel.</p><a class="btn primary wide" href="/auth/instagram?back=${enc}">Connect Instagram</a>`
+    : `<p class="muted small" style="margin:0">To post from here, generate a token for your account in the Meta App Dashboard, add it to <code>.env</code> as <code>INSTAGRAM_ACCESS_TOKEN</code> and restart the app. The README has the steps.</p>`));
+  return wrap(posted + failed + `<form id="igForm">
+    <div class="field"><span>Caption</span><textarea name="caption" id="igCaption" rows="4" maxlength="${ig.limits.captionChars}" placeholder="Caption and hashtags">${esc(post?.caption ?? '')}</textarea><span class="muted small" id="igCount" style="font-weight:400"></span></div>
+    <label class="toggle"><span><b>Also show in the main feed</b><br><span class="muted small">Not only in the Reels tab</span></span><input type="checkbox" name="shareToFeed" checked></label>
+    <button class="btn primary wide" style="margin-top:.6rem">${post?.status === 'published' ? 'Post this version' : 'Post'} to @${esc(ig.username)}</button>
+    <p class="muted small" style="margin:.6rem 0 0">The Reel is public as soon as it is posted.${ig.fromEnv ? '' : ` <a href="#" id="igOff">Disconnect @${esc(ig.username)}</a>`}</p>
+  </form>`);
+}
+function instagramEvents(r, ig) {
+  const form = $('#igForm'), enc = encodeURIComponent(r.name), err = $('#err');
+  if (!form) return;
+  const box = $('#igCaption'), count = () => { $('#igCount').textContent = `${box.value.length} of ${ig.limits.captionChars} characters · ${(box.value.match(/#[\p{L}\p{N}_]+/gu) || []).length} of ${ig.limits.hashtags} hashtags`; };
+  box.oninput = count; count();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!confirm(`Post "${r.name}" to @${ig.username} now? It will be public straight away.`)) return;
+    try { await api(`runs/${enc}/instagram`, {method: 'POST', body: {caption: box.value, shareToFeed: form.elements.shareToFeed.checked}}); route(); }
+    catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; err.scrollIntoView({block: 'center'}); }
+  };
+  if ($('#igOff')) $('#igOff').onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm(`Disconnect @${ig.username}? Videos already posted stay on Instagram.`)) return;
+    try { await api('instagram/disconnect', {method: 'POST', body: {}}); route(); }
+    catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
+}
+
+/* ---------- posting to YouTube ---------- */
+const YT_STAGES = {uploading: 'Sending the video to YouTube', checking: 'Checking what YouTube made of it'};
+const YT_PRIVACY = {public: ['Public', 'Anyone can watch it'], unlisted: ['Unlisted', 'Only people with the link'], private: ['Private', 'Only you']};
+function youtubeCard(r, yt, n) {
+  const post = r.job.youtube, enc = encodeURIComponent(r.name);
+  const wrap = (inner) => `<div class="card" id="yt"><h2>Post to YouTube</h2>${inner}</div>`;
+  if (r.postingYoutube) return wrap(`<ol class="steps">${Object.entries(YT_STAGES).map(([key, title], i, all) => {
+    const at = all.findIndex(([k]) => k === post.status), cls = i < at ? 'done' : i === at ? 'now' : 'wait';
+    return `<li class="${cls}"><span class="dot">${i < at ? '✓' : i === at ? '' : i + 1}</span><span><b>${title}</b></span><span class="muted small">${i === at ? 'working' : ''}</span></li>`; }).join('')}</ol>
+    <p class="muted small" style="margin:.6rem 0 0">This takes a minute or so. You can leave this page.</p>`);
+  const current = post?.status === 'published' && post.version === r.version;
+  const posted = post?.status === 'published' ? `<p>${current ? 'Uploaded' : 'An earlier version was uploaded'} ${when(post.finishedAt)}${post.channel ? ` to ${esc(post.channel)}` : ''} as ${YT_PRIVACY[post.privacy]?.[0].toLowerCase() ?? esc(post.privacy)}. <a href="${esc(post.url)}" target="_blank" rel="noopener">View on YouTube</a></p>${post.note ? `<div class="err">${esc(post.note)}</div>` : ''}` : '';
+  if (current) return wrap(posted + `<p class="muted small" style="margin:0"><b>${esc(post.title)}</b>${post.description ? `<br><span style="white-space:pre-wrap">${esc(post.description)}</span>` : ''}</p>`);
+  const failed = post?.status === 'failed' ? `<div class="err"><b>The last upload did not go through.</b>\n${esc(post.error || '')}</div>` : '';
+  if (!yt || yt.error) return wrap(posted + failed + `<div class="err"><b>Could not check the YouTube connection.</b>\n${esc(yt?.error || '')}</div>`);
+  if (!yt.connected) return wrap(posted + failed + (yt.canConnect
+    ? `<p class="muted small">Sign in with the Google account that owns your channel. Vertical videos of up to three minutes are shown as Shorts.</p><a class="btn primary wide" href="/auth/youtube?back=${enc}">Connect YouTube</a>`
+    : `<p class="muted small" style="margin:0">To post from here, create a Google Cloud project, add its client ID and secret to <code>.env</code> as <code>YOUTUBE_CLIENT_ID</code> and <code>YOUTUBE_CLIENT_SECRET</code>, and restart the app. The README has the steps.</p>`));
+  const privacy = post?.privacy ?? 'public';
+  return wrap(posted + failed + `<form id="ytForm">
+    <div class="field"><span>Title</span><input type="text" name="title" id="ytTitle" maxlength="${yt.limits.titleChars}" value="${esc(post?.title ?? n.title)}"><span class="muted small" id="ytCount" style="font-weight:400"></span></div>
+    <div class="field"><span>Description</span><textarea name="description" rows="4" placeholder="Description and hashtags">${esc(post?.description ?? r.job.instagram?.caption ?? '')}</textarea></div>
+    <div class="field"><span>Who can see it</span><select name="privacy">${Object.entries(YT_PRIVACY).map(([k, [label, what]]) => `<option value="${k}" ${k === privacy ? 'selected' : ''}>${label}: ${what.toLowerCase()}</option>`).join('')}</select></div>
+    <button class="btn primary wide" style="margin-top:.6rem">${post?.status === 'published' ? 'Upload this version' : 'Upload'} to ${esc(yt.channel)}</button>
+    <p class="muted small" style="margin:.6rem 0 0">A public video can be watched as soon as YouTube has processed it. <a href="#" id="ytOff">Disconnect ${esc(yt.channel)}</a></p>
+  </form>`);
+}
+function youtubeEvents(r, yt) {
+  const form = $('#ytForm'), enc = encodeURIComponent(r.name), err = $('#err');
+  if (!form) return;
+  const box = $('#ytTitle'), count = () => { $('#ytCount').textContent = `${box.value.length} of ${yt.limits.titleChars} characters`; };
+  box.oninput = count; count();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const privacy = form.elements.privacy.value;
+    if (!confirm(`Upload "${box.value}" to ${yt.channel} as ${YT_PRIVACY[privacy][0].toLowerCase()} now?${privacy === 'public' ? ' Anyone will be able to watch it.' : ''}`)) return;
+    try { await api(`runs/${enc}/youtube`, {method: 'POST', body: {title: box.value, description: form.elements.description.value, privacy}}); route(); }
+    catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; err.scrollIntoView({block: 'center'}); }
+  };
+  $('#ytOff').onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm(`Disconnect ${yt.channel}? Videos already uploaded stay on YouTube.`)) return;
+    try { await api('youtube/disconnect', {method: 'POST', body: {}}); route(); }
+    catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
+}
+
+function progressView(r, n) {
+  const job = r.job, fromIdx = STEPS.findIndex(([k]) => k === job.from);
+  let seenNow = false;
+  const rows = STEPS.map(([key, title, what], i) => {
+    const done = job.steps[key];
+    let cls = 'wait', right = '', mark = i + 1;
+    if (i < fromIdx) { cls = 'kept'; right = 'kept'; mark = '✓'; }
+    else if (done) { cls = 'done'; right = secs(done.seconds); mark = '✓'; }
+    else if (!seenNow) { cls = 'now'; seenNow = true; mark = '';
+      // Long steps print how far along they are ("[matte] processing 60% ..."): show it.
+      const pct = (r.log || []).map((l) => l.match(new RegExp(`^\\[${key}\\].*?(\\d+)%`))).filter(Boolean).pop();
+      // Staging says what it is doing instead ("[stage] … rendering frames to look at (pass 2)").
+      const doing = (r.log || []).map((l) => l.match(new RegExp(`^\\[${key}\\] … (.*)`))).filter(Boolean).pop();
+      right = pct ? `working · ${pct[1]}%` : doing ? esc(doing[1]) : 'working'; }
+    return `<li class="${cls}"><span class="dot">${mark}</span><span><b>${title}</b><br><span class="muted small">${esc(done && i >= fromIdx ? done.note : what)}</span></span><span class="muted small">${right}</span></li>`;
+  }).join('');
+  app.innerHTML = `
+    <p class="back"><a href="#/">← All videos</a></p>
+    <h1>${esc(n.title)} <span class="pill running">Editing</span></h1>
+    <p class="muted">${n.sub ? `${esc(n.sub)} · ` : ''}Running for ${secs((Date.now() - job.startedAt) / 1000)}. You can leave this page.</p>
+    <div class="card"><ol class="steps">${rows}</ol></div>
+    <details class="card"><summary><b>Details</b></summary><pre class="log">${esc(r.log.join('\n')) || 'Nothing printed yet.'}</pre></details>
+    <button class="btn" id="stop">Stop this edit</button>`;
+  $('#stop').onclick = async () => { if (confirm('Stop this edit? Finished steps are kept.')) { await api(`runs/${encodeURIComponent(r.name)}/stop`, {method: 'POST', body: {}}); route(); } };
+  timer = setTimeout(route, 1500);
+}
+
+function reviewView(r, ig, n, queue, yt) {
+  const job = r.job, enc = encodeURIComponent(r.name), locked = !!job?.settings.film;
+  const [cls, label] = statusOf(r), state = `<span class="pill ${cls}">${label}</span>`;
+  const pub = !!job?.publishedAt, ok = !!job?.approved, failed = job?.status === 'failed';
+  const s = job?.settings ?? defaults ?? {};
+  const open = changesOpen === r.name || failed || !r.hasFinal;
+  const flow = [['Edited', true], ['Approved', ok || pub], ['Published', pub]];
+  const facts = [r.cut && ['Length', secs(r.cut.seconds)], r.scenes != null && ['Scenes', r.scenes], r.cut && ['Silence cut', secs(r.cut.silenceMs / 1000)], r.cut && ['Retake words cut', r.cut.retakeWords], r.cut && ['Fillers cut', r.cut.fillers], r.sfxCues != null && ['Sound effects', r.sfxCues]].filter(Boolean);
+  app.innerHTML = `
+    <div class="head" style="margin-bottom:.9rem"><p class="back" style="margin:0"><a href="#/">← All videos</a></p>
+    ${queue.length ? `<a class="btn" href="#/edit/${encodeURIComponent(queue[0].name)}">Next to review<span class="count">${queue.length} left</span> →</a>` : ''}</div>
+    <h1 style="margin-bottom:0">${esc(n.title)} ${state}</h1>
+    <p class="muted small under">${[n.sub, job ? `Edited ${day(job.finishedAt ?? job.startedAt)}` : 'Made outside the app', n.title === r.name ? '' : r.name].filter(Boolean).map(esc).join(' · ')}</p>
+    ${failed ? `<div class="err"><b>The last edit did not finish.</b>\n${esc(job.error || '')}</div>` : ''}
+    <div id="err"></div>
+    <div class="review">
+      <div>
+        ${r.hasFinal ? `<div class="player"><video src="/media/${enc}/final.mp4?v=${r.version}" controls playsinline preload="metadata"></video></div>
+        ${job ? '' : `<div class="row" style="margin-top:.9rem;justify-content:center"><a class="btn" href="/media/${enc}/final.mp4" download="${esc(r.name)}.mp4">Download</a></div>`}` : '<div class="card"><p>There is no finished video for this edit.</p></div>'}
+      </div>
+      <div>
+        ${job && r.hasFinal ? `<div class="card">
+          <ol class="flow">${flow.map(([t, done], i) => `<li class="${done ? 'done' : flow[i - 1]?.[1] ? 'now' : ''}"><span>${done ? '✓' : i + 1}</span>${t}</li>`).join('')}</ol>
+          <p class="${ok || pub ? 'muted small' : ''}" style="margin:.9rem 0">${pub ? `Published ${day(job.publishedAt)}. <button class="linkbtn" id="publish">Move back to drafts</button>` : ok ? 'Approved. Post it when you are ready. <button class="linkbtn" id="approve">Undo approval</button>' : 'Watch it through, then approve it or ask for changes.'}</p>
+          <div class="row">
+            ${!ok && !pub ? '<button class="btn go" id="approve">Approve</button><button class="btn" id="askChanges">Ask for changes</button>' : ''}
+            <a class="btn" href="/media/${enc}/final.mp4" download="${esc(r.name)}.mp4">Download</a>
+          </div>
+        </div>` : ''}
+        ${job && r.hasFinal ? instagramCard(r, ig) + youtubeCard(r, yt, n) + (pub ? '' : '<p class="muted small" style="margin:-.4rem 0 1rem">Posted it some other way? <button class="linkbtn" id="publish">Mark as published</button></p>') : ''}
+        ${job ? `<details class="card" id="changesBox" ${open ? 'open' : ''}><summary><span><b>Ask for changes</b><span class="muted small">Cut, animation, captions and sound</span></span></summary>
+        <form id="changes">
+          ${settingsForm(s, locked)}
+          <div class="field"><span>Note (optional)</span><textarea name="note" placeholder="What should be different? Saved with the edit; it does not change the edit by itself yet."></textarea></div>
+          <button class="btn primary wide">Re-edit with these settings</button>
+          <p class="muted small" style="margin:.6rem 0 0">Only the steps your changes affect are redone.${pub ? ' A re-edit moves this video back to drafts.' : ''}</p>
+          ${job.requests?.length ? `<h2 style="margin-top:1rem">Earlier notes</h2>${job.requests.map((q) => `<p class="small">${esc(q.text)}<br><span class="muted">${new Date(q.at).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'})}</span></p>`).join('')}` : ''}
+        </form></details>` : '<div class="card"><p class="muted" style="margin:0">This video was made outside the app, so it can be watched here but not approved, posted or re-edited.</p></div>'}
+        ${facts.length || r.music ? `<div class="card"><h2>What the edit did</h2>
+          <dl class="facts tight">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+          <p class="muted small" style="margin:.7rem 0 0">${[r.music && `Music: ${esc(r.music)}`, job?.settings.film ? `Animation: hand-timed film "${esc(job.settings.film)}"` : r.directedBy && `Directed by ${esc(r.directedBy)}`].filter(Boolean).join(' · ')}</p>
+        </div>` : ''}
+        ${r.hasStills ? `<details class="card"><summary><b>Frames from the edit</b></summary><img src="/media/${enc}/stills.png?v=${r.version}" alt="Still frames from the edit" style="width:100%;margin-top:.75rem;border-radius:8px"></details>` : ''}
+      </div>
+    </div>
+    <p style="margin-top:.5rem"><button class="btn quiet" id="delvideo">Delete this video</button></p>`;
+  const changes = $('#changesBox');
+  if (changes) changes.ontoggle = () => { changesOpen = changes.open ? r.name : null; };
+  if ($('#askChanges')) $('#askChanges').onclick = () => { changes.open = true; changes.scrollIntoView({behavior: 'smooth', block: 'start'}); };
+  const err = $('#err');
+  $('#delvideo').onclick = async () => { try { if (await deleteVideo(r.name)) location.hash = '#/'; } catch (x) { flash(x); } };
+  if (job && r.hasFinal) { instagramEvents(r, ig); youtubeEvents(r, yt); }
+  if ($('#approve')) $('#approve').onclick = async () => {
+    try { await api(`runs/${enc}/approve`, {method: 'POST', body: {approved: !ok}}); toast(ok ? 'Approval undone' : 'Approved'); route(); } catch (x) { flash(x); }
+  };
+  if ($('#publish')) $('#publish').onclick = async () => {
+    try { await api(`runs/${enc}/publish`, {method: 'POST', body: {published: !pub}}); route(); }
+    catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
+  if ($('#changes')) $('#changes').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const out = await api(`runs/${enc}/changes`, {method: 'POST', body: {settings: readSettings(e.target), note: e.target.elements.note.value}});
+      if (out.unchanged) err.innerHTML = '<div class="note">No setting changed, so nothing was re-edited. Your note was saved.</div>';
+      route(out.unchanged);
+    } catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
+}
+
+/* ---------- Scripts: five ideas from the niche, and the scripts written from them ---------- */
+const flash = (x) => { const e = $('#err'); if (e) { e.innerHTML = `<div class="err">${esc(x.message || x)}</div>`; e.scrollIntoView({block: 'center'}); } };
+const starBtn = (s) => `<button class="star ${s.starred ? 'on' : ''}" data-star="${esc(s.id)}" aria-pressed="${!!s.starred}" aria-label="${s.starred ? 'Remove star from' : 'Star'} ${esc(s.title)}" title="${s.starred ? 'Starred. Press to remove.' : 'Star to save for later'}">${s.starred ? '★' : '☆'}</button>`;
+const scriptRow = (s) => `<div class="card scriptrow"><a href="#/script/${encodeURIComponent(s.id)}"><b>${esc(s.title)}</b>
+  <span class="pill ${s.live ? 'running' : s.status === 'ready' ? 'done' : 'failed'}" style="margin-left:.4rem">${s.live ? 'Writing' : s.status === 'ready' ? 'Ready' : 'Stopped'}</span><br>
+  <span class="muted small">${esc(s.where)} · about ${s.seconds} s · ${day(s.createdAt)}</span></a>${starBtn(s)}<button class="star bin" data-del="${esc(s.id)}" data-title="${esc(s.title)}" aria-label="Delete ${esc(s.title)}" title="Delete this script" ${s.live ? 'disabled' : ''}>${ICON.bin}</button></div>`;
+const deleteScript = async (id, title) => {
+  if (!confirm(`Delete the script "${title}"? It comes off this list. Its folder is moved to scripts/.trash on this computer, so it can be put back by hand.`)) return false;
+  await api('scripts/' + encodeURIComponent(id), {method: 'DELETE'});
+  toast('Script deleted');
+  return true;
+};
+const wireStars = () => { app.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+  try { if (await deleteScript(b.dataset.del, b.dataset.title)) route(); } catch (x) { flash(x); }
+})); wireStarsOnly(); };
+const wireStarsOnly = () => app.querySelectorAll('[data-star]').forEach((b) => (b.onclick = async () => {
+  try { await api(`scripts/${encodeURIComponent(b.dataset.star)}/star`, {method: 'POST', body: {on: !b.classList.contains('on')}}); route(); } catch (x) { flash(x); }
+}));
+// An idea reads top down in the order it is judged: what it is, the line you would say, the story in brief. The shot notes are one click away.
+const ideaCard = (i, d, swap) => { const swapping = swap && (d.busy === i.id || d.busy === 'all'), on = d.saved.some((x) => x.id === i.id); return `
+    <div class="card idea ${swapping ? 'swapping' : ''}">
+      <div class="scriptrow"><div style="flex:1;min-width:0"><p class="eyebrow">${esc(i.kind)} · ${esc(i.where)} · ${i.seconds} s</p><h2>${esc(i.title)}</h2></div><button class="star ${on ? 'on' : ''}" data-staridea="${esc(i.id)}" aria-pressed="${on}" aria-label="${on ? 'Remove star from' : 'Star'} ${esc(i.title)}" title="${on ? 'Starred. Press to remove.' : 'Star to save for later'}">${on ? '★' : '☆'}</button></div>
+      <p class="hookline">${esc(i.absurd || i.hook?.say || '')}</p>
+      <p class="story">${esc(i.story)}</p>
+      <details class="more"><summary>${i.absurd ? 'More about this idea' : 'Shots and ending'}</summary><dl>
+        ${i.absurd ? `<dt>Who did it</dt><dd>${esc(i.doer)}</dd>
+        <dt>Stands on</dt><dd>${esc(i.anchor)}</dd>
+        <dt>The name</dt><dd>${i.known ? 'One your audience knows' : 'One your audience has not heard of'}</dd>
+        ${i.risk ? `<dt>Take care</dt><dd>${esc(i.risk)}</dd>` : ''}` : `<dt>On screen</dt><dd>${esc(i.hook?.text)}</dd>
+        <dt>First shot</dt><dd>${esc(i.hook?.visual)}</dd>
+        <dt>Ends on</dt><dd>${esc(i.ending)}</dd>`}
+        <dt>Structure</dt><dd>${esc(i.engine)}</dd>
+      </dl></details>
+      <div class="row acts">
+        <button class="btn primary" data-pick="${esc(i.id)}" ${d.busy ? 'disabled' : ''}>Write this script</button>
+        ${swap ? `<button class="btn quiet" data-remove="${esc(i.id)}" ${d.busy === 'all' ? 'disabled' : ''}>Remove</button>` : ''}
+      </div>
+    </div>`; };
+const wireIdeas = () => {
+  app.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = async () => {
+    try { const {script} = await api(`ideas/${encodeURIComponent(b.dataset.pick)}/pick`, {method: 'POST', body: {}}); location.hash = '#/script/' + encodeURIComponent(script); } catch (x) { flash(x); }
+  }));
+  app.querySelectorAll('[data-staridea]').forEach((b) => (b.onclick = async () => {
+    try { await api(`ideas/${encodeURIComponent(b.dataset.staridea)}/star`, {method: 'POST', body: {on: !b.classList.contains('on')}}); route(); } catch (x) { flash(x); }
+  }));
+};
+async function starredScreen() {
+  const d = await api('ideas'), list = d.scripts.filter((s) => s.starred);
+  app.innerHTML = `<p class="back"><a href="#/ideas">← Ideas</a> · <a href="#/scripts">Scripts</a></p>
+    <h1>Starred</h1>
+    <div id="err"></div>
+    ${d.saved.length || list.length ? '' : '<p class="muted">Nothing starred yet. Press the ☆ on an idea or a script to save it here.</p>'}
+    ${d.saved.length ? `<section><h2>Ideas<span class="count">${d.saved.length}</span></h2><div class="ideas">${d.saved.map((i) => ideaCard(i, d, false)).join('')}</div></section>` : ''}
+    ${list.length ? `<section style="margin-top:2rem"><h2>Scripts<span class="count">${list.length}</span></h2><div class="rows">${list.map(scriptRow).join('')}</div></section>` : ''}`;
+  wireStars(); wireIdeas();
+}
+async function scriptsScreen() {
+  const d = await api('ideas');
+  app.innerHTML = `
+    <div class="head"><h1>Scripts${tip('Every script written from an idea. Open one to edit it, check its facts or read it from the teleprompter.')}</h1>
+    <div class="row"><span class="muted small">${d.scripts.length} written</span><a class="chip" href="#/starred">★ Starred<span class="count">${d.saved.length + d.scripts.filter((s) => s.starred).length}</span></a></div></div>
+    <div id="err"></div>
+    ${d.scripts.length ? `<div class="rows">${d.scripts.map(scriptRow).join('')}</div>`
+      : `<div class="card empty"><h2>No scripts yet</h2><p class="muted">A script is written when you pick an idea.</p><a class="btn primary" href="#/ideas">See the ideas</a></div>`}`;
+  wireStars();
+  if (d.scripts.some((s) => s.live)) timer = setTimeout(route, 4000);
+}
+async function ideasScreen() {
+  const d = await api('ideas');
+  const card = (i) => ideaCard(i, d, true);
+  const note = $('#note')?.value ?? '';
+  app.innerHTML = `
+    <div class="head"><h1>Ideas${tip('Video ideas from your niche. Pick one and the facts are researched and the script is written. It then shows under Scripts. Remove any you do not like, or generate another.')}</h1>
+    <div class="row"><span class="muted small">${d.ideas.length} on the list</span><a class="chip" href="#/starred">★ Starred<span class="count">${d.saved.length + d.scripts.filter((s) => s.starred).length}</span></a><a class="chip" href="#/niche">Your niche</a></div></div>
+    <div id="err">${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}</div>
+    ${!d.hasNiche ? `<div class="card"><p>Describe your niche first, so the ideas fit you.</p><a class="btn primary" href="#/niche">Write your niche</a></div>` : `
+    <form class="ask" id="regen">
+      <input type="text" id="note" maxlength="200" aria-label="Want something specific? (optional)" placeholder="Want something specific? For example: more scams, or something from Japan">
+      <button class="btn primary" ${d.busy ? 'disabled' : ''}>${d.busy === 'add' ? '<span class="spinner"></span>Writing one' : 'Generate one'}</button>
+      <button class="btn" type="button" id="all" ${d.busy ? 'disabled' : ''}>${d.busy === 'all' ? '<span class="spinner"></span>Finding five' : 'Replace all with five'}</button>${tip('Generate one adds an idea to the list. Replace all swaps the whole list for five new ones. Ideas you remove or replace do not come back, unless you star them.')}
+    </form>
+    ${d.ideas.length || d.busy ? `<div class="ideas">${d.busy === 'add' ? '<div class="card sk" style="min-height:12rem;margin:0"></div>' : ''}${d.ideas.map(card).join('')}</div>` : '<p class="muted">No ideas on the list. Generate one.</p>'}
+    <p class="muted small">Ideas are written from memory and are not fact-checked yet. Every fact is checked against sources when you pick one.</p>`}`;
+  if ($('#note')) $('#note').value = note;
+  const regen = async (add) => { try { await api('ideas/regenerate', {method: 'POST', body: {add, note: $('#note').value}}); route(); } catch (x) { flash(x); } };
+  if ($('#regen')) $('#regen').onsubmit = (e) => { e.preventDefault(); regen(true); };
+  if ($('#all')) $('#all').onclick = () => { if (!d.ideas.length || confirm(`Replace all ${d.ideas.length} ideas with five new ones? The ones on the list now do not come back, unless you star them.`)) regen(false); };
+  app.querySelectorAll('[data-remove]').forEach((b) => (b.onclick = async () => {
+    try { await api('ideas/' + encodeURIComponent(b.dataset.remove), {method: 'DELETE'}); toast('Idea removed'); route(); } catch (x) { flash(x); }
+  }));
+  wireIdeas();
+  // While ideas are being found, keep what the creator is typing: refresh only when the wait is over.
+  if (d.busy) { const poll = async () => { const now = await api('ideas').catch(() => null); if (now && !now.busy) route(); else timer = setTimeout(poll, 2000); }; timer = setTimeout(poll, 2000); }
+}
+
+async function nicheScreen() {
+  const {text} = await api('niche');
+  app.innerHTML = `
+    <p class="back"><a href="#/ideas">← Ideas</a></p>
+    <h1>Your niche${tip('Every idea and every script starts from this. Change it and the next ideas follow.')}</h1>
+    <div id="err"></div>
+    <form id="nf"><textarea id="nt" aria-label="Your niche">${esc(text)}</textarea>
+    <button class="btn primary" style="margin-top:.75rem">Save</button></form>`;
+  $('#nf').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('niche', {method: 'PUT', body: {text: $('#nt').value}}); $('#err').innerHTML = ''; toast('Saved'); } catch (x) { flash(x); }
+  };
+}
+
+async function scriptScreen(id, mode) {
+  const s = await api('scripts/' + encodeURIComponent(id)), enc = encodeURIComponent(id);
+  const head = `<p class="back"><a href="#/scripts">← Scripts</a> · <a href="#/starred">★ Starred</a></p><h1 style="margin-bottom:.3rem">${esc(s.idea.title)}</h1>
+    <p class="muted">${esc(s.idea.where)} · ${esc(s.idea.kind)} · ${esc(s.idea.engine)}</p>`;
+  const chatting = s.live && s.doing === 'chat';
+  if (s.live && !chatting) {
+    const order = ['research', 'write', 'hooks'];
+    const step = (key, title, what) => { const at = s.doing === key, done = order.indexOf(key) < order.indexOf(s.doing);
+      return `<li class="${done ? 'done' : at ? 'now' : 'wait'}"><span class="dot">${done ? '✓' : at ? '' : order.indexOf(key) + 1}</span><span><b>${title}</b><br><span class="muted small">${what}</span></span><span class="muted small">${at ? 'working' : ''}</span></li>`; };
+    app.innerHTML = head + `<div class="card"><ol class="steps">
+      ${step('research', 'Research the facts', 'Search the web, check every number, date and name')}
+      ${step('write', 'Write the script', 'From the checked facts only')}
+      ${step('hooks', 'Write three openings', 'Different first lines to test against each other')}</ol></div>
+      <p class="muted small">This takes a few minutes. You can leave this page.</p>`;
+    timer = setTimeout(route, 2500);
+    return;
+  }
+  if (!s.beats.length) {
+    app.innerHTML = head + `<div class="err"><b>The script was not written.</b>\n${esc(s.error || '')}</div><button class="btn primary" id="again">Try again</button>`;
+    $('#again').onclick = async () => { await api(`scripts/${enc}/rewrite`, {method: 'POST', body: {}}); route(); };
+    return;
+  }
+  if (mode === 'read') {
+    const label = (text) => `<span class="plabel">${text}</span>`;
+    const lines = s.altHooks?.length
+      ? [{type: s.hookType, say: s.beats[0].say}, ...s.altHooks].map((h, i) => `<p>${label('Opening ' + (i + 1))}${esc(h.say)}</p>`).join('')
+        + `<p>${label('The rest, once')}${esc(s.beats[1]?.say ?? '')}</p>${s.beats.slice(2).map((b) => `<p>${esc(b.say)}</p>`).join('')}`
+      : s.beats.map((b) => `<p>${esc(b.say)}</p>`).join('');
+    const VIEWS = [['big', 'Big text'], ['whole', 'Whole script'], ['scroll', 'Auto-scroll'], ['phone', 'Above my phone']];
+    const saved = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+    const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+    const show = (view) => {
+      const phone = view === 'phone', rolls = phone || view === 'scroll';
+      const speedKey = phone ? 'rex.prompter.phone.speed' : 'rex.prompter.speed', speed0 = phone ? 28 : 24;
+      const slider = (id, name, min, max, value) => `<label class="speed muted small">${name}${phone ? `<output id="${id}v"></output>` : ''}<input type="range" id="${id}" min="${min}" max="${max}" value="${value}"></label>`;
+      app.innerHTML = `<div class="pwrap ${view}">
+        <div class="pbar"><p class="back"><a href="#/script/${enc}">← Back to the script</a></p>
+          <div class="seg" role="radiogroup" aria-label="Teleprompter view">${VIEWS.map(([v, l]) => `<label><input type="radio" name="pview" value="${v}" ${v === view ? 'checked' : ''}>${l}</label>`).join('')}</div>
+          ${rolls ? `<button class="btn primary" id="pplay">Start</button><button class="btn" id="ptop">Back to top</button>
+          ${slider('pspeed', 'Speed', 8, 90, +saved(speedKey, speed0) || speed0)}${phone ? slider('psize', 'Text size', 16, 96, +saved('rex.prompter.phone.size', 34) || 34) + slider('proom', 'Space above phone', 12, 60, +saved('rex.prompter.phone.room', 26) || 26) + '<button class="btn" id="pfull">Full screen</button>' : ''}<span class="muted small">Space starts and pauses</span>` : ''}
+        </div>
+        ${view === 'big' && s.altHooks?.length ? `<p class="muted">Say all ${s.altHooks.length + 1} openings, one after another, then the rest of the script once. Pause between them. If you fluff one, say it again.</p>` : ''}
+        <div class="prompter" id="pr">${rolls ? `<div>${lines}</div>` : lines}</div></div>`;
+      app.querySelectorAll('[name=pview]').forEach((r) => (r.onchange = () => { save('rex.prompter.view', r.value); show(r.value); app.querySelector('[name=pview]:checked')?.focus(); }));
+      const pr = $('#pr');
+      if (view === 'whole') {
+        // The largest text, over one to four columns, at which every line is on screen at once.
+        const fits = () => pr.scrollWidth <= pr.clientWidth + 1 && pr.scrollHeight <= pr.clientHeight + 1;
+        const fit = () => {
+          if (!pr.isConnected) return removeEventListener('resize', fit);
+          let best = [9, 1];
+          for (let cols = 1; cols <= Math.max(1, Math.min(4, Math.floor(pr.clientWidth / 300))); cols++) {
+            pr.style.columnCount = cols;
+            let lo = 9, hi = 160;
+            while (hi - lo > .5) { const mid = (lo + hi) / 2; pr.style.fontSize = mid + 'px'; if (fits()) lo = mid; else hi = mid; }
+            if (lo > best[0]) best = [lo, cols];
+          }
+          pr.style.fontSize = best[0] + 'px'; pr.style.columnCount = best[1];
+        };
+        fit(); addEventListener('resize', fit);
+      }
+      if (phone) {
+        const size = $('#psize'), room = $('#proom');
+        const fit = () => { pr.style.fontSize = size.value + 'px'; pr.style.setProperty('--room', room.value + 'vh');
+          for (const id of ['psize', 'proom', 'pspeed']) $(`#${id}v`).textContent = $('#' + id).value; };
+        size.oninput = () => { fit(); save('rex.prompter.phone.size', size.value); };
+        room.oninput = () => { fit(); save('rex.prompter.phone.room', room.value); };
+        $('#pfull').onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+        fit();
+      }
+      if (rolls) {
+        let on = false, pos = 0, last = 0;
+        const play = $('#pplay'), speed = $('#pspeed');
+        const set = (v) => { on = v; play.textContent = on ? 'Pause' : 'Start'; if (on) { last = 0; requestAnimationFrame(tick); } };
+        const tick = (now) => {
+          if (!on || !pr.isConnected) return;
+          if (Math.abs(pr.scrollTop - pos) > 2) pos = pr.scrollTop; // the creator scrolled by hand
+          if (last) pos += (now - last) / 1000 * speed.value * (phone ? $('#psize').value / 34 : 1); // bigger text rolls faster, so the reading pace stays the same
+          last = now; pr.scrollTop = pos;
+          if (pos >= pr.scrollHeight - pr.clientHeight) return set(false);
+          requestAnimationFrame(tick);
+        };
+        play.onclick = () => set(!on);
+        $('#ptop').onclick = () => { set(false); pos = 0; pr.scrollTop = 0; };
+        speed.oninput = () => { save(speedKey, speed.value); if (phone) $('#pspeedv').textContent = speed.value; };
+        const key = (e) => {
+          if (!pr.isConnected) return removeEventListener('keydown', key);
+          if (e.code === 'Space' && !e.target.closest('button, a')) { e.preventDefault(); set(!on); }
+        };
+        addEventListener('keydown', key);
+      }
+    };
+    const first = saved('rex.prompter.view', 'big');
+    show(VIEWS.some(([v]) => v === first) ? first : 'big');
+    return;
+  }
+  const facts = new Map(s.facts.map((f) => [f.id, f]));
+  // A check that fails on accuracy blocks filming. A hint is a question about the telling and never blocks.
+  const failing = s.checks.filter((c) => !c.ok && c.level !== 'hint').length, hints = s.checks.filter((c) => !c.ok && c.level === 'hint').length;
+  const TABS = [['script', 'Script'], ['openings', `Openings<span class="count">${(s.altHooks?.length ?? 0) + 1}</span>`], ['checks', `Checks${failing ? `<span class="pill todo">${failing}</span>` : ''}`], ['facts', `Facts<span class="count">${s.facts.length}</span>`]];
+  let tab = 'script'; try { tab = sessionStorage.getItem('rex.script.tab') || tab; } catch {}
+  if (!TABS.some(([k]) => k === tab)) tab = 'script';
+  const part = (i) => i === 0 ? 'Opening' : i === s.beats.length - 1 ? 'Ending' : i === 1 ? 'Story' : '';
+  app.innerHTML = head + `
+    ${s.error ? `<div class="err"><b>The rewrite did not finish, so this is the version from before.</b>\n${esc(s.error)}</div>` : ''}
+    ${failing ? `<div class="err"><b>Worth fixing. This does not stop you filming or testing.</b>\n${esc(s.checks.filter((c) => !c.ok && c.level !== 'hint').map((c) => c.detail).join('\n'))}</div>` : ''}
+    ${s.plan?.question ? `<p class="muted small" style="margin:0 0 .6rem">The opening leaves this question: <b>${esc(s.plan.question)}</b></p>` : ''}
+    <div id="err"></div>
+    <div class="scripthead">
+      <a class="btn primary" href="#/script/${enc}/read">Teleprompter</a>
+      <button class="btn" id="copy">Copy script</button>
+      <span class="muted small">${s.beats.length} lines · ${s.words} words · about ${s.spokenSeconds ?? Math.round(s.words * 60 / 140)} s${s.pace ? ` at your pace (${s.pace} words a minute)` : ''}</span>
+      <button class="btn push" id="star" aria-pressed="${!!s.starred}">${s.starred ? '★ Starred' : '☆ Star'}</button>
+      <button class="btn quiet" id="delscript">Delete</button>
+    </div>
+    <div class="tabs wide" role="tablist">${TABS.map(([k, l]) => `<button role="tab" data-tab="${k}" aria-selected="${k === tab}">${l}</button>`).join('')}</div>
+    <div class="panel two script" data-panel="script">
+      <form class="card" id="beats"><h2>The script</h2>
+        <ol class="beats">${s.beats.map((b, i) => `<li><div>
+          ${part(i) ? `<p class="eyebrow">${part(i)}</p>` : ''}
+          <textarea name="say" rows="2" aria-label="Line ${i + 1}">${esc(b.say)}</textarea>
+          ${b.options?.length > 1 ? `<div class="aside muted small">Your reaction. Say it your way, or: ${b.options.filter((o) => o !== b.say).map((o) => `<b>${esc(o)}</b>`).join(' · ')}</div>` : ''}
+          <div class="aside muted small">${b.text ? `On screen: <b>${esc(b.text)}</b> · ` : ''}${esc(b.visual)}</div>
+          ${b.facts.length ? `<div class="aside small">${b.facts.map((f) => `<span class="pill ${facts.get(f)?.status}" title="${esc(facts.get(f)?.claim)}">${esc(f)}</span>`).join(' ')}</div>` : ''}
+        </div></li>`).join('')}</ol>
+        <button class="btn" style="margin-top:.5rem">Save my edits</button>
+      </form>
+      <div class="card"><h2>Ask for changes</h2>
+        <div class="chat" id="chatlog">${(s.chat ?? []).map((m) => `<p class="${m.from}">${esc(m.text)}</p>`).join('') || '<p class="muted small" style="margin:0">Say what you want changed, the way you would tell an editor. For example: "remove the line about the auditor", "make the ending drier", "is the hook too long?"</p>'}
+          ${chatting ? '<p class="rex muted"><span class="spinner"></span>Working on it</p>' : ''}</div>
+        <form id="chat">
+          <textarea name="message" rows="2" placeholder="What should change?" aria-label="What should change?" ${chatting ? 'disabled' : ''}></textarea>
+          <div class="row" style="margin-top:.5rem"><button class="btn primary" ${chatting ? 'disabled' : ''}>Send</button>${s.earlier.length && !chatting ? '<button class="btn" type="button" id="undo">Undo the last change</button>' : ''}</div>
+        </form>
+        <p class="muted small" style="margin:.6rem 0 0">Edits change the wording, never the facts. Only the lines you mention are touched.</p>
+      </div>
+    </div>
+    <div class="panel" data-panel="openings">
+      <div class="card"><h2>Openings to film</h2>
+        ${s.altHooks?.length ? `<p class="muted small">Film all of these, then the rest of the script once. Each becomes its own version of the reel, and they are tested against each other.</p>
+        ${[{type: s.hookType, say: s.beats[0].say}, ...s.altHooks].map((h) => `<p style="margin-bottom:.5rem"><span class="pill">${esc(h.type || 'original')}</span> ${esc(h.say)}${h.patches?.length ? `<br><span class="muted small">This opening already says what a later line says. In its version, leave out: ${h.patches.map((p) => `“${esc(p.cut)}” (line ${p.line})`).join(', ')}</span>` : ''}</p>`).join('')}
+        ${s.refused?.length ? `<p class="muted small">Written and not used: ${esc(s.refused.join(' '))}</p>` : ''}
+        <button class="btn" id="openings">Write other openings</button>`
+        : `<p class="hookline">${esc(s.beats[0].say)}</p><p class="muted small">This script has one opening. Write two more to film with it, so the versions can be tested against each other.</p><button class="btn primary" id="openings">Write three openings</button>`}
+      </div>
+    </div>
+    <div class="panel" data-panel="checks">
+      <div class="card"><h2>Checks ${failing ? `<span class="pill todo">${failing} to fix</span>` : '<span class="pill done">all pass</span>'}${hints ? `<span class="count">${hints} to consider</span>` : ''}</h2>
+        ${hints ? '<p class="muted small">"!" is about accuracy and should be fixed before you film. "?" is a question about how it is told. A "?" can be wrong, and it is yours to ignore.</p>' : ''}
+        <ul class="checks">${s.checks.map((c) => `<li class="${c.ok || c.level === 'hint' ? 'pass' : 'fail'}"><span class="mark">${c.ok ? '✓' : c.level === 'hint' ? '?' : '!'}</span><span><b>${esc(c.label)}</b><br><span class="muted small">${esc(c.detail)}</span></span></li>`).join('')}</ul>
+      </div>
+    </div>
+    <div class="panel" data-panel="facts">
+      <div class="card" style="max-width:none"><div class="row" style="justify-content:space-between;margin-bottom:.5rem"><h2 style="margin:0">Fact sheet<span class="count">${s.facts.length}</span></h2><button class="btn" id="copysrc">Copy sources</button></div>
+        <ul class="factlist">${s.facts.map((f) => `<li><span class="pill ${f.status}">${esc(f.id)} · ${f.status}</span> ${esc(f.claim)}<br>
+          <span class="muted small">${f.url ? `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.source || f.url)}</a>` : esc(f.source || 'no source given')}</span></li>`).join('')}</ul>
+      </div>
+    </div>`;
+  // Every panel is on the page and only one is shown, so lines being typed survive a change of tab.
+  const pick = (k) => { tab = k; try { sessionStorage.setItem('rex.script.tab', k); } catch {}
+    app.querySelectorAll('[role=tab]').forEach((b) => b.setAttribute('aria-selected', b.dataset.tab === k));
+    app.querySelectorAll('[data-panel]').forEach((el) => (el.hidden = el.dataset.panel !== k)); };
+  app.querySelectorAll('[role=tab]').forEach((b) => (b.onclick = () => pick(b.dataset.tab)));
+  pick(tab);
+  const copy = async (btn, text) => { await navigator.clipboard.writeText(text); toast('Copied'); };
+  const lines = () => [...app.querySelectorAll('#beats textarea')].map((t) => t.value.trim());
+  $('#copy').onclick = (e) => copy(e.target, lines().join('\n\n'));
+  $('#copysrc').onclick = (e) => { const used = new Set(s.beats.flatMap((b) => b.facts)); copy(e.target, 'Sources:\n' + [...new Set(s.facts.filter((f) => used.has(f.id) && f.url).map((f) => `${f.source}: ${f.url}`))].join('\n')); };
+  // Starring changes the button in place, so lines being typed are not lost.
+  $('#star').onclick = async (e) => { try { s.starred = (await api(`scripts/${enc}/star`, {method: 'POST', body: {on: !s.starred}})).starred; e.target.textContent = s.starred ? '★ Starred' : '☆ Star'; e.target.setAttribute('aria-pressed', s.starred); } catch (x) { flash(x); } };
+  $('#delscript').onclick = async () => { try { if (await deleteScript(id, s.idea.title)) location.hash = '#/scripts'; } catch (x) { flash(x); } };
+  $('#beats').onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api(`scripts/${enc}`, {method: 'PUT', body: {beats: s.beats.map((b, i) => ({...b, say: lines()[i]}))}}); route(); } catch (x) { flash(x); }
+  };
+  const log = $('#chatlog'); log.scrollTop = log.scrollHeight;
+  $('#chat').onsubmit = async (e) => {
+    e.preventDefault();
+    const box = e.target.elements.message;
+    if (!box.value.trim()) return;
+    try { await api(`scripts/${enc}/chat`, {method: 'POST', body: {message: box.value}}); route(); } catch (x) { flash(x); }
+  };
+  $('#chat textarea').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chat').requestSubmit(); } };
+  // While the edit is being made, leave the page alone so nothing typed is lost; refresh when it is done.
+  if (chatting) { const poll = async () => { const now = await api('scripts/' + enc).catch(() => null); if (now && !now.live) route(); else timer = setTimeout(poll, 2000); }; timer = setTimeout(poll, 2000); }
+  $('#openings').onclick = async () => { try { await api(`scripts/${enc}/openings`, {method: 'POST', body: {}}); route(); } catch (x) { flash(x); } };
+  if ($('#undo')) $('#undo').onclick = async () => { try { await api(`scripts/${enc}/undo`, {method: 'POST', body: {}}); route(); } catch (x) { flash(x); } };
+}
+
+/* ---------- Tests: versions of a video posted as trial reels, and what the numbers say ---------- */
+const VARIABLE = {hook: ['Hook', 'the opening line', 'for example: question, bold claim, story'], opening: ['Opening animation', 'what moves on screen during the opening', 'for example: number slam, versus, case file'], edit: ['Editing', 'the edit style', 'for example: cartoon, plain'], length: ['Length', 'how long it runs', 'for example: 30 s, 60 s'], topic: ['Topic', 'the subject', 'for example: scams, founders']};
+const METRIC = {skipPct: 'skip rate', watchedPct: 'share of the video watched', watchSec: 'average watch time'};
+const pct = (n) => (n * 100).toFixed(0) + '%';
+function verdictText(v, variants) {
+  const label = (id) => esc(variants.find((x) => x.id === id)?.label ?? id);
+  const limited = v.limited.length ? `<p class="small" style="margin:.6rem 0 0"><b>${v.limited.map(label).join(' and ')}</b> got almost no views next to the others. Instagram may have held it back as a copy of something already posted, so it is left out of the comparison.</p>` : '';
+  const body = {
+    waiting: ['No numbers yet', 'Numbers are read 24 and 72 hours after each version is posted.'],
+    early: ['Too early to compare', 'These are the newest numbers for each version, taken at different ages. A winner is called once every posted version has its 24-hour reading.'],
+    thin: ['Not enough to compare', 'Fewer than two versions have enough views to tell them apart.'],
+    close: [`Too close to call`, v.winner ? `<b>${label(v.winner)}</b> leads on ${METRIC[v.metric]} by ${pct(v.lead)}, which is inside the noise for single posts. Run the same comparison on another video before trusting it.` : ''],
+    clear: [v.winner ? `${label(v.winner)} won` : '', v.winner ? `Ahead on ${METRIC[v.metric]} by ${pct(v.lead)} at ${v.checkpoint} hours. To show it to your followers, open it in the Instagram app and share it there, then tick it off below.` : ''],
+  }[v.state];
+  return `<div class="card verdict ${v.state}"><h2>${body[0]}</h2><p class="muted" style="margin:0">${body[1]}</p>${limited}</div>`;
+}
+const verdictPill = (t) => t.verdict.state === 'clear' ? `<span class="pill approved">${esc(t.labels['abcd'.indexOf(t.verdict.winner)])} won</span>` : t.verdict.state === 'close' ? '<span class="pill running">Too close to call</span>' : t.posted ? `<span class="pill done">${t.posted} of ${t.labels.length} posted</span>` : '<span class="pill">Not posted yet</span>';
+
+const PROD = {splitting: 'Finding the openings in the take', editing: 'Editing the versions', captioning: 'Writing the caption', done: 'Made', failed: 'Stopped'};
+const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], {hour: 'numeric'});
+const soon = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return `${today ? 'today' : d.toLocaleDateString([], {weekday: 'long'})} at about ${d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`; };
+const mins = (sec) => (sec < 90 ? 'about a minute' : `about ${Math.round(sec / 60)} min`);
+const STEP_NOW = {transcribe: 'Listening to the take', cut: 'Cutting out pauses and retakes', direct: 'Choosing what goes on screen', stage: 'Setting up', matte: 'Cutting you out of the background', composite: 'Drawing the picture', sfx: 'Mixing the sound'};
+/** A take in the works: its versions, what is happening to each, and how long is left. */
+function takeCard(p, ahead, wait = 0) {
+  const working = !['done', 'failed'].includes(p.status), total = p.versions.length + p.toCome;
+  const done = p.versions.filter((v) => v.state === 'done').length, now = p.versions.find((v) => v.state === 'editing');
+  const headline = p.status === 'failed' ? 'Stopped' : p.status === 'done' ? 'Made'
+    : p.status === 'splitting' ? 'Finding your opening in the take'
+    : p.status === 'captioning' ? 'Writing the caption, then the test opens'
+    : now ? `Making version ${p.versions.indexOf(now) + 1} of ${total}`
+    : ahead ? `Waiting for “${ahead}” to finish` : 'Starting';
+  const row = (v, i) => {
+    const pill = v.state === 'done' ? '<span class="pill done">Made</span>' : v.state === 'editing' ? '<span class="pill running">Editing</span>' : v.state === 'failed' ? '<span class="pill failed">Did not finish</span>' : v.state === 'deleted' ? '<span class="pill">Deleted</span>' : '<span class="pill">Waiting</span>';
+    const detail = v.state === 'editing' ? `${STEP_NOW[v.step] ?? 'Working'} · ${mins(v.leftSec)} left` : v.state === 'done' ? 'Ready to watch' : v.state === 'waiting' ? (i ? 'Made from version 1: only its opening is drawn again' : 'The full edit') : v.state === 'failed' ? esc((v.error || '').split('\n')[0]) : '';
+    const inner = `<span class="tk-thumb" style="${v.hasFinal ? `background-image:url(/media/${encodeURIComponent(v.run)}/thumb.jpg?v=${v.version})` : ''}">${v.hasFinal ? '' : i + 1}</span>
+      <span class="tk-what"><b>${esc(v.label === 'best fit' ? 'Best-fit opening (being chosen)' : v.label)}</b><span class="muted small">${detail}</span></span>${pill}`;
+    return v.state === 'deleted' ? `<div class="tk-row">${inner}</div>` : `<a class="tk-row" href="#/edit/${encodeURIComponent(v.run)}">${inner}</a>`;
+  };
+  const ghost = (i) => `<div class="tk-row ghost"><span class="tk-thumb">${p.versions.length + i + 1}</span><span class="tk-what"><b>Another opening</b><span class="muted small">Chosen when version 1 is edited</span></span><span class="pill">Waiting</span></div>`;
+  return `<div class="card take">
+    <div class="tk-head"><div><b class="tk-title">${esc(p.title)}</b> <span class="pill">${p.test === 'opening' ? 'Opening animation test' : 'Opening line test'}</span><br>
+      <span class="${p.status === 'failed' ? 'bad' : 'muted'} small">${headline}${working && p.leftSec ? ` · ${mins(p.leftSec + wait)} until the test is ready` : ''}</span></div>
+      ${working ? '' : `<button class="btn quiet" data-drop="${esc(p.id)}">Clear</button>`}</div>
+    ${working && total ? `<div class="tk-bar"><i style="width:${Math.round(100 * (done + (now ? Math.min(.9, now.elapsedSec / Math.max(1, now.elapsedSec + now.leftSec)) : 0)) / total)}%"></i></div>` : ''}
+    <div class="tk-rows">${p.versions.map(row).join('')}${Array.from({length: p.toCome}, (_, i) => ghost(i)).join('')}</div>
+    ${p.fit.length ? `<details class="tk-fit"><summary class="small">Why these openings${tip('The app scored every opening template from 0 to 10 for how well it fits this story and the line you opened with, then took the best three of different kinds.')}</summary>
+      <div class="tk-chips">${p.fit.map((f) => `<span class="pill ${f.picked ? 'done' : ''}">${esc(f.label)} <b>${f.score}</b></span>`).join('')}</div></details>` : ''}
+    ${p.missed.length ? `<p class="muted small" style="margin:.6rem 0 0">Not heard in the take: ${p.missed.map(esc).join(', ')}.</p>` : ''}
+    ${p.error || p.note ? `<p class="small" style="margin:.6rem 0 0;white-space:pre-wrap">${esc(p.error || p.note)}</p>` : ''}</div>`;
+}
+function inTheWorks(a) {
+  if (!a.productions.length) return '';
+  // Takes are edited one at a time: the one being edited is shown first, and the rest wait for it.
+  const active = a.productions.find((p) => p.versions.some((v) => v.state === 'editing')) ?? a.productions.find((p) => p.versions.some((v) => v.state === 'done') && !['done', 'failed'].includes(p.status));
+  const list = [...a.productions].sort((x, y) => Number(y === active) - Number(x === active));
+  return `<section><h2>In the works<span class="count">${a.productions.length}</span></h2><div class="takes">${list.map((p, i) => takeCard(p, active && p !== active ? active.title : '', list.slice(0, i).reduce((n, x) => n + x.leftSec, 0))).join('')}</div></section>`;
+}
+function autopilotCard(a) {
+  const s = a.settings;
+  return `<div class="card" id="auto"><h2>Autopilot</h2>
+    <label class="toggle"><span><b>Post the versions by itself</b><br><span class="muted small">One trial reel a day at the same hour, while this app is running. Only people who do not follow you see them.</span></span><input type="checkbox" id="autoPost" ${s.posting ? 'checked' : ''}></label>
+    <div class="field" style="margin-top:.6rem"><span>Posting hour</span><select id="autoHour">${Array.from({length: 21}, (_, h) => `<option value="${h}" ${h === s.postHour ? 'selected' : ''}>${hourName(h)}</option>`).join('')}</select></div>
+    <div class="field"><span>Who shows a winner to your followers</span><div class="seg" role="radiogroup">
+      <label><input type="radio" name="grad" value="MANUAL" ${s.graduation === 'MANUAL' && !s.postWinner ? 'checked' : ''}>Me, in the Instagram app</label>
+      <label><input type="radio" name="grad" value="APP" ${s.graduation === 'MANUAL' && s.postWinner ? 'checked' : ''}>This app</label>
+      <label><input type="radio" name="grad" value="SS_PERFORMANCE" ${s.graduation === 'SS_PERFORMANCE' ? 'checked' : ''}>Instagram, by itself</label></div>
+      <span class="muted small" style="font-weight:400">${s.graduation === 'MANUAL' && s.postWinner ? 'When every version of a test has its 72-hour numbers, the app posts the best one to your followers as an ordinary reel. A test with too few views to compare posts nothing.' + (s.posting ? '' : ' This waits until "Post the versions by itself" is on.') : s.graduation === 'MANUAL' ? 'Instagram offers no way for this app to do it, so it is one tap from you on the winner.' : 'Instagram shares any version that does well in its first 72 hours, so your followers may get more than one version of the same reel.'}</span></div>
+    ${a.lastPostError ? `<div class="err" style="margin:0 0 .6rem"><b>The last post was not sent.</b>\n${esc(a.lastPostError)}</div>` : ''}
+    <p class="muted small" style="margin:0">${a.next ? (s.posting ? `Next: the "${esc(a.next.label)}" version of ${esc(a.next.name)}, ${soon(a.next.at)}.` : `Waiting for you to turn posting on: the "${esc(a.next.label)}" version of ${esc(a.next.name)} is ready.`) : 'Nothing is waiting to be posted.'}</p></div>
+    `;
+}
+function autopilotEvents(a) {
+  const put = async (body) => { try { await api('autopilot', {method: 'PUT', body}); route(); } catch (x) { flash(x); } };
+  $('#autoPost').onchange = (e) => {
+    if (e.target.checked && !confirm('Turn on posting? From now on the app posts each version to Instagram as a trial reel by itself, one a day, without asking.')) { e.target.checked = false; return; }
+    put({posting: e.target.checked});
+  };
+  $('#autoHour').onchange = (e) => put({postHour: Number(e.target.value)});
+  app.querySelectorAll('[name=grad]').forEach((r) => (r.onchange = () => {
+    if (r.value === 'APP' && !confirm('Let the app post winners? When a test has its 72-hour numbers, the app posts the best version to your followers as an ordinary reel, without asking.')) return route();
+    put(r.value === 'APP' ? {graduation: 'MANUAL', postWinner: true} : {graduation: r.value, postWinner: false});
+  }));
+  app.querySelectorAll('[data-drop]').forEach((b) => (b.onclick = async () => { try { await api('productions/' + b.dataset.drop, {method: 'DELETE'}); route(); } catch (x) { flash(x); } }));
+  if (a.productions.some((p) => p.status !== 'failed' && p.status !== 'done')) timer = setTimeout(route, 5000);
+}
+
+async function testsScreen() {
+  const [d, a] = await Promise.all([api('trials'), api('autopilot')]);
+  const byVar = d.variables.map((k) => [k, d.findings.filter((f) => f.variable === k)]).filter(([, l]) => l.length);
+  app.innerHTML = `
+    <h1>Tests${tip('Film a script with its three openings and upload the take under Record. The app cuts it into a version per opening, edits them, posts them as trial reels, which only people who do not follow you see, and reads back which opening held them.')}</h1>
+    <div id="err"></div>
+    ${inTheWorks(a)}
+    <div class="cols">${autopilotCard(a)}
+    ${byVar.length ? `<div class="card"><h2>What the tests have shown${tip('Only tests with a clear winner are counted. Trust a pattern once it has held over four or five tests.')}</h2>
+      ${byVar.map(([k, l]) => `<p class="small muted" style="margin:.6rem 0 .1rem">${VARIABLE[k][0]}</p>${l.map((f) => `<div class="share"><b>${esc(f.label)}</b><span>${f.wins} of ${f.tests}</span><i style="--w:${Math.round(100 * f.wins / f.tests)}%"></i></div>`).join('')}`).join('')}</div>` : ''}</div>
+    ${d.tests.length ? '<div class="rows" style="margin-bottom:1rem">' + d.tests.map((t) => `<a class="card" href="#/test/${encodeURIComponent(t.id)}"><b>${esc(t.name)}</b> <span class="pill">${VARIABLE[t.variable][0]}</span> ${verdictPill(t)}<br>
+      <span class="muted small">${t.labels.map(esc).join(' · ')} · started ${day(t.createdAt)}</span></a>`).join('') + '</div>' : `<div class="card empty">${ICON.chart}<h2>No tests yet</h2><p class="muted">A test starts by itself when you upload a take of a script with three openings.</p><a class="btn" href="#/scripts">Pick a script</a></div>`}
+    <p class="small"><a href="#/tests/new">Set up a test by hand</a></p>`;
+  autopilotEvents(a);
+}
+
+async function newTestScreen() {
+  const d = await api('trials');
+  app.innerHTML = `
+    <p class="back"><a href="#/tests">← Tests</a></p>
+    <h1>New test${tip('Pick the versions to compare. They should be the same video with one thing changed, each made as its own edit.')}</h1>
+    <div id="err"></div>
+    ${d.videos.length < 2 ? `<div class="card"><p>A test needs at least two finished videos that are not on Instagram yet. You have ${d.videos.length}.</p><a class="btn primary" href="#/record">Upload a take</a></div>` : `
+    <form id="tf">
+      <div class="field"><span>Name of this test</span><input type="text" name="name" maxlength="60" placeholder="for example Hoover: three hooks" required></div>
+      <div class="field"><span>What differs between the versions</span><div class="seg" role="radiogroup">${d.variables.map((k, i) => `<label><input type="radio" name="variable" value="${k}" ${i ? '' : 'checked'}>${VARIABLE[k][0]}</label>`).join('')}</div></div>
+      <div class="card"><h2>Versions</h2>
+        <p class="muted small">Tick two to four videos and label each by what makes it different. Use the same words from test to test, so wins can be counted.</p>
+        ${d.videos.map((v) => `<label class="pick"><input type="checkbox" name="run" value="${esc(v.name)}"><span class="thumb" style="background-image:url(/media/${encodeURIComponent(v.name)}/thumb.jpg?v=${v.version})"></span>
+          <span><b>${esc(v.name)}</b><br><input type="text" data-label="${esc(v.name)}" list="labels" maxlength="30" placeholder="" aria-label="Label for ${esc(v.name)}"></span></label>`).join('')}
+        <datalist id="labels"></datalist>
+      </div>
+      <div class="field"><span>Caption, the same for every version</span><textarea name="caption" rows="3" maxlength="${d.limits.captionChars}" placeholder="Caption and hashtags"></textarea></div>
+      <button class="btn primary wide">Create the test</button>
+      <p class="muted small" style="margin-top:.6rem">Nothing is posted yet. You post each version yourself from the test.</p>
+    </form>`}`;
+  const form = $('#tf');
+  if (!form) return;
+  const hints = () => {
+    const k = new FormData(form).get('variable');
+    form.querySelectorAll('[data-label]').forEach((i) => (i.placeholder = VARIABLE[k][2]));
+    $('#labels').innerHTML = d.findings.filter((f) => f.variable === k).map((f) => `<option value="${esc(f.label)}">`).join('');
+  };
+  form.querySelectorAll('[name=variable]').forEach((r) => (r.onchange = hints)); hints();
+  form.querySelectorAll('[data-label]').forEach((i) => (i.oninput = () => { if (i.value) i.closest('.pick').querySelector('[name=run]').checked = true; }));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const variants = f.getAll('run').map((run) => ({run, label: form.querySelector(`[data-label="${CSS.escape(run)}"]`).value}));
+    try { const {id} = await api('trials', {method: 'POST', body: {name: f.get('name'), variable: f.get('variable'), caption: f.get('caption'), variants}}); location.hash = '#/test/' + encodeURIComponent(id); } catch (x) { flash(x); }
+  };
+}
+
+async function testScreen(id) {
+  const [t, ig] = await Promise.all([api('trials/' + encodeURIComponent(id)), api('instagram').catch((x) => ({error: x.message}))]);
+  const enc = encodeURIComponent(t.id), anyPosted = t.variants.some((v) => v.mediaId), posting = t.batch || t.variants.some((v) => v.posting);
+  const toPost = t.variants.filter((v) => !v.mediaId && !v.posting && !v.failed && v.hasFinal && !v.stage);
+  const num = (n, digits = 0, unit = '') => (n == null ? '<span class="muted">—</span>' : n.toLocaleString([], {minimumFractionDigits: digits, maximumFractionDigits: digits}) + unit);
+  const best = (key, lower) => { const xs = t.rows.filter((r) => r[key] != null && !t.verdict.limited.includes(r.id)).map((r) => r[key]); return xs.length > 1 ? (lower ? Math.min(...xs) : Math.max(...xs)) : null; };
+  const line = (title, hint, key, digits, unit, lower) => { const b = lower === undefined ? null : best(key, lower); return `<tr><th>${title}${hint ? `<br><span class="muted small" style="font-weight:400">${hint}</span>` : ''}</th>${t.rows.map((r) => `<td class="${b != null && r[key] === b ? 'best' : ''}">${num(r[key], digits, unit)}</td>`).join('')}</tr>`; };
+  const cantPost = ig.error ? 'Instagram did not accept the connection. Open any video to see why.' : !ig.connected ? 'Connect Instagram first: open any finished video and follow the Instagram card.' : '';
+  const version = (v) => {
+    const state = v.posting ? `<span class="pill running">${esc(IG_STAGES[v.stage] ?? 'Posting')}</span>`
+      : v.mediaId ? `<span class="pill published">Posted ${when(v.postedAt)}</span>${v.permalink ? `<a class="small" href="${esc(v.permalink)}" target="_blank" rel="noopener">View on Instagram</a>` : ''}
+        <label class="small"><input type="checkbox" data-grad="${v.id}" ${v.graduatedAt ? 'checked' : ''}> Shared with my followers</label>`
+      : `<button class="btn primary" data-post="${v.id}" ${cantPost || posting || !v.hasFinal ? 'disabled' : ''}>Post as a trial reel</button>`;
+    return `<div class="card version"><a class="thumb" href="#/edit/${encodeURIComponent(v.run)}" style="${v.hasFinal ? `background-image:url(/media/${encodeURIComponent(v.run)}/thumb.jpg?v=${v.version})` : ''}" aria-label="Open ${esc(v.run)}"></a>
+      <b>${esc(v.label)}</b><span class="muted small">${esc(v.run)}${v.lengthSec ? ' · ' + secs(v.lengthSec) : ''}</span>${state}
+      ${v.failed ? `<span class="small bad" style="white-space:pre-wrap">${esc(v.failed)}</span>` : ''}${v.readError ? `<span class="small bad">Could not read the numbers: ${esc(v.readError)}</span>` : ''}</div>`;
+  };
+  app.innerHTML = `
+    <p class="back"><a href="#/tests">← Tests</a></p>
+    <h1>${esc(t.name)} <span class="pill">${VARIABLE[t.variable][0]}</span>${tip(`The versions differ in ${VARIABLE[t.variable][1]}. Trial reels go to people who do not follow you; your followers see one only if you share it in the Instagram app.`)}</h1>
+    ${t.winnerPost ? `<p class="small">The app posted <b>${esc(t.variants.find((v) => v.id === t.winnerPost.variant)?.label ?? '')}</b> to your followers on ${new Date(t.winnerPost.at).toLocaleDateString([], {weekday: 'long', month: 'short', day: 'numeric'})}. Open that version under Videos to see how the post went.</p>` : ''}
+    <div id="err"></div>
+    ${verdictText(t.verdict, t.variants)}
+    <div class="versions">${t.variants.map(version).join('')}</div>
+    ${toPost.length > 1 || t.batch ? `<p><button class="btn primary big" id="postAll" ${cantPost || posting ? 'disabled' : ''}>${t.batch ? '<span class="spinner"></span>Posting the versions one after another' : `Post all ${toPost.length} as trial reels`}</button></p>` : ''}
+    ${t.next ? `<p class="small">${t.autoPosting ? `The app posts the "${esc(t.next.label)}" version by itself, ${soon(t.next.at)}.` : `The "${esc(t.next.label)}" version is next. Turn on posting under <a href="#/tests">Tests</a> and the app posts it by itself.`}</p>` : ''}
+    ${t.variants.some((v) => !v.mediaId) ? `<p class="muted small">${cantPost || `Post the versions under the same conditions: one a day at the same hour works best. ${t.postedToday} of ${t.rules.perDay} trial reels posted in the last 24 hours.`}</p>` : ''}
+    ${anyPosted ? `<div class="card"><h2>Numbers ${t.verdict.checkpoint ? `<span class="pill">${t.verdict.checkpoint} hours after posting</span>` : '<span class="pill">newest reading</span>'}</h2>
+      <div class="scroll"><table class="nums"><thead><tr><th></th>${t.variants.map((v) => `<th>${esc(v.label)}</th>`).join('')}</tr></thead><tbody>
+        ${line('Views', '', 'views', 0, '')}
+        ${line('Skip rate', 'left in the first seconds; lower is better', 'skipPct', 1, '%', true)}
+        ${line('Average watch time', '', 'watchSec', 1, ' s', false)}
+        ${line('Watched', 'average watch time as a share of the length', 'watchedPct', 0, '%', false)}
+        ${line('Shares per 1,000 views', '', 'sharesPerK', 1, '', false)}
+        ${line('Saves per 1,000 views', '', 'savesPerK', 1, '', false)}
+        ${line('Read', 'hours after posting', 'hours', 1, ' h')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:.75rem"><button class="btn" id="refresh">Read the numbers now</button><span class="muted small">They are also read by themselves at 24 and 72 hours while this app is running. Instagram's skip rate is an estimate.</span></div></div>` : ''}
+    ${t.caption ? `<details class="card"><summary><b>Caption</b></summary><p class="small" style="white-space:pre-wrap;margin:.6rem 0 0">${esc(t.caption)}</p></details>` : ''}
+    <p><button class="btn" id="del">Delete this test</button></p>`;
+  app.querySelectorAll('[data-post]').forEach((b) => (b.onclick = async () => {
+    const v = t.variants.find((x) => x.id === b.dataset.post);
+    if (!confirm(`Post "${v.run}" to @${ig.username} as a trial reel now? People who do not follow you can see it straight away.`)) return;
+    try { await api(`trials/${enc}/variants/${v.id}/post`, {method: 'POST', body: {}}); route(); } catch (x) { flash(x); }
+  }));
+  if ($('#postAll')) $('#postAll').onclick = async () => {
+    if (!confirm(`Post ${toPost.length} versions to @${ig.username} as trial reels now, one after another? People who do not follow you can see them straight away.`)) return;
+    try { await api(`trials/${enc}/post-all`, {method: 'POST', body: {}}); route(); } catch (x) { flash(x); }
+  };
+  app.querySelectorAll('[data-grad]').forEach((c) => (c.onchange = async () => {
+    try { await api(`trials/${enc}/variants/${c.dataset.grad}/graduated`, {method: 'POST', body: {on: c.checked}}); } catch (x) { flash(x); }
+  }));
+  if ($('#refresh')) $('#refresh').onclick = async (e) => {
+    e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span>Reading';
+    try { await api(`trials/${enc}/refresh`, {method: 'POST', body: {}}); route(); } catch (x) { flash(x); e.target.disabled = false; e.target.textContent = 'Read the numbers now'; }
+  };
+  $('#del').onclick = async () => {
+    if (!confirm(`Delete the test "${t.name}"? Its numbers are deleted with it. Anything already posted stays on Instagram.`)) return;
+    try { await api('trials/' + enc, {method: 'DELETE'}); location.hash = '#/tests'; } catch (x) { flash(x); }
+  };
+  if (posting) timer = setTimeout(route, 3000);
+}
+
+/* ---------- router ---------- */
+async function route(keepMessage) {
+  clearTimeout(timer);
+  const hash = location.hash.replace(/^#\/?/, ''), [page, arg, sub] = hash.split('/');
+  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (page === 'record' ? 'record' : ['ideas', 'niche', 'starred'].includes(page) ? 'ideas' : page === 'scripts' || page === 'script' ? 'scripts' : page === 'tests' || page === 'test' ? 'tests' : 'videos')));
+  const note = keepMessage === true ? $('#err')?.innerHTML : '';
+  // A new page shows a placeholder if it is slow to load, starts at the top and fades in. A refresh of the same page does none of that.
+  const fresh = hash !== lastHash; lastHash = hash;
+  const wait = fresh ? setTimeout(() => { app.innerHTML = SKELETON; }, 150) : null;
+  try {
+    if (page === 'record') await recordScreen();
+    else if (page === 'ideas') await ideasScreen();
+    else if (page === 'scripts') await scriptsScreen();
+    else if (page === 'niche') await nicheScreen();
+    else if (page === 'starred') await starredScreen();
+    else if (page === 'script' && arg) await scriptScreen(decodeURIComponent(arg), sub);
+    else if (page === 'edit' && arg) await editScreen(decodeURIComponent(arg));
+    else if (page === 'tests') await (arg === 'new' ? newTestScreen() : testsScreen());
+    else if (page === 'test' && arg) await testScreen(decodeURIComponent(arg));
+    else await listScreen(['drafts', 'published', 'review', 'editing'].includes(page) ? page : '');
+    clearTimeout(wait);
+    if (note && $('#err')) $('#err').innerHTML = note;
+    if (fresh) scrollTo(0, 0);
+  } catch (x) {
+    clearTimeout(wait);
+    app.innerHTML = `<div class="err">${esc(x.message)}</div><a class="btn" href="#/">All videos</a>`;
+  }
+}
+addEventListener('hashchange', () => route());
+route();
+</script>
+</body>
+</html>

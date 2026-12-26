@@ -1,0 +1,25 @@
+# Secrets and sign-ins
+.env
+.secrets/
+.claude/settings.local.json
+
+# Installed and generated files
+node_modules/
+.cache/
+.DS_Store
+
+# Videos: takes, renders, deleted runs and previews
+reel-agent/uploads/
+reel-agent/runs/
+reel-agent/.trash/
+reel-agent/.backups/
+reel-agent/take1-*
+
+# Your own content and app state, kept off the public repo
+reel-agent/autopilot.json
+reel-agent/scripts/
+reel-agent/trials/
+reel-agent/evidence/
+reel-agent/voice/
+reports/
+research_notes/

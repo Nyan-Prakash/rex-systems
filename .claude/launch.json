@@ -1,0 +1,36 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "rex-systems",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--experimental-strip-types",
+        "reel-agent/src/server/index.ts"
+      ],
+      "port": 4321
+    },
+    {
+      "name": "rex-systems-scripts",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=4324",
+        "node",
+        "--experimental-strip-types",
+        "reel-agent/src/server/index.ts"
+      ],
+      "port": 4324
+    },
+    {
+      "name": "rex-check",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "PORT=4331",
+        "node",
+        "--experimental-strip-types",
+        "reel-agent/src/server/index.ts"
+      ],
+      "port": 4331
+    }
+  ]
+}
