@@ -700,7 +700,13 @@ const server = createServer(async (req, res) => {
 
     // Reached through a tunnel (PUBLIC_BASE_URL), the app shows the internet only what Instagram needs.
     const host = (req.headers.host ?? '').replace(/:\d+$/, '');
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(host) && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'];
+    // REX_TRUSTED_HOST names one more address the whole app answers at: this machine's private
+    // Tailscale name, so the creator's own devices can use it. Never through a Cloudflare tunnel.
+    const trusted = (process.env.REX_TRUSTED_HOST ?? '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[:/].*$/, '');
+    const viaCloudflare = Boolean(req.headers['cf-ray'] || req.headers['cf-connecting-ip']);
+    const local =
+      (['localhost', '127.0.0.1', '[::1]'].includes(host) && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host']) ||
+      (trusted !== '' && host.toLowerCase() === trusted && !viaCloudflare);
 
     if (parts[0] === 'public' && parts.length === 3 && req.method === 'GET' && shared.has(parts[1])) return sendFile(req, res, shared.get(parts[1])!, 'video/mp4');
 
