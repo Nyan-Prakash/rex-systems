@@ -29,6 +29,41 @@ export async function transcribeWords(opts: {
   await downloadWhisperModel({model: opts.model as 'base.en', folder: whisperPath, printOutput: false});
 
   log('transcribe', `running whisper (${opts.model})`);
+  const verbatim = await whisperWords(opts, whisperPath, ['--prompt', VERBATIM_PROMPT]);
+  const loop = findLoop(verbatim);
+  if (!loop) return verbatim;
+
+  // The verbatim prompt can tip whisper into repeating one phrase over the real
+  // speech. The cut would read that as retakes and delete it, so run again with
+  // no prompt and no carried-over context, which cannot feed a loop.
+  log('transcribe', `whisper looped on "${loop.phrase}" x${loop.times}; running again without the prompt`);
+  const plain = await whisperWords(opts, whisperPath, ['--max-context', '0']);
+  const still = findLoop(plain);
+  if (still) throw new Error(`whisper keeps repeating "${still.phrase}" (${still.times} times); the transcript cannot be trusted`);
+  return plain;
+}
+
+/**
+ * A phrase of four or more words said four or more times back to back. People
+ * retake a line twice or three times; whisper stuck in a loop goes on far longer.
+ */
+export function findLoop(words: Word[]): {phrase: string; times: number} | null {
+  const t = words.map((w) => w.text.toLowerCase().replace(/[^a-z0-9']/g, ''));
+  for (let len = 4; len <= 16; len++) {
+    for (let i = 0; i + len * 4 <= t.length; i++) {
+      let times = 1;
+      while (i + (times + 1) * len <= t.length && t.slice(i, i + len).every((x, k) => x === t[i + times * len + k])) times++;
+      if (times >= 4) return {phrase: words.slice(i, i + len).map((w) => w.text).join(' '), times};
+    }
+  }
+  return null;
+}
+
+async function whisperWords(
+  opts: {wavOut: string; model: string},
+  whisperPath: string,
+  additionalArgs: string[],
+): Promise<Word[]> {
   const whisperCppOutput = await transcribe({
     model: opts.model as 'base.en',
     whisperPath,
@@ -37,7 +72,7 @@ export async function transcribeWords(opts: {
     tokenLevelTimestamps: true,
     splitOnWord: true,
     printOutput: false,
-    additionalArgs: ['--prompt', VERBATIM_PROMPT],
+    additionalArgs,
   });
   const {captions} = toCaptions({whisperCppOutput});
 

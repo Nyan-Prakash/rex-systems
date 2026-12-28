@@ -52,6 +52,16 @@ export const archiveBrand: Brand = {
   font: defaults.brand.font,
 };
 
+/** The blueprint style: dark blue paper, warm white type, one coral accent. */
+export const blueprintBrand: Brand = {
+  bg: '#112B63',
+  bg2: '#0A1B45',
+  accent: '#FF8A7A',
+  accent2: '#FF8A7A',
+  text: '#F3F1EA',
+  font: '"Helvetica Neue", Helvetica, Arial, sans-serif',
+};
+
 /** Longest silence kept between words, per tightness. */
 export const maxGapMs = {natural: 500, tight: 250, 'very-tight': 120} as const;
 /** Share of runtime that should be plain talking head, per animation amount. */

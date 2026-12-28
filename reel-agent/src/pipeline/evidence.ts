@@ -3,28 +3,67 @@ import path from 'node:path';
 import {z} from 'zod';
 import type {Settings} from '../config';
 import {insertSchema, type Insert, type Layout, type Scene, type Word} from '../types';
-import {capture, openBrowser, pageText, type Browser} from './capture';
+import {archiveAddresses, capture, capturePhoto, openBrowser, pageText, type Browser} from './capture';
+import {freePhoto} from './commons';
 import {askClaude, direct} from './direct';
 import {log} from './util';
 
 /**
  * The archive style's director. It reads the pages the script was researched from, has Claude
  * write a timeline that asks for screenshots of them by quoting their words, and takes those
- * screenshots. Whatever cannot be photographed is drawn as a card instead.
+ * screenshots. It may also ask for a photo of what a line names: one from those pages, or failing
+ * that a free one from Wikimedia. Whatever cannot be photographed is drawn as a card instead.
  */
 
 /** A page the script's facts came from, as far as it could be read. */
-export type Source = {n: number; name: string; url: string; title: string; text: string};
+export type Source = {n: number; name: string; url: string; title: string; text: string; photos: string[]; plain?: boolean};
 
-const MAX_SOURCES = 8;
+const MAX_SOURCES = 12;
 const MAX_TEXT = 6000;
+
+const STOP = new Set('that this with from have were their they which about after before than into over under more most also been would could company'.split(' '));
+
+/**
+ * The part of a long page worth showing the director: where it opens, then the paragraphs that hold the most of
+ * what the script's facts from that page say, in page order. A filing runs to hundreds of pages, and what a
+ * fact rests on is rarely on the first.
+ */
+export function excerpt(text: string, claims: string[], max = MAX_TEXT): string {
+  if (text.length <= max) return text;
+  const terms = [...new Set(claims.flatMap((c) => c.toLowerCase().match(/\$?\d[\d,.]*\d|\d|[a-z][a-z'-]{3,}/g) ?? []))].filter((t) => !STOP.has(t));
+  const paras = text.split(/\n\s*\n/).map((p, i) => ({i, p: p.trim()})).filter((x) => x.p.length > 60);
+  const head = text.slice(0, 900);
+  const scored = paras
+    .filter((x) => text.indexOf(x.p) >= 900)
+    .map((x) => {
+      const low = x.p.toLowerCase();
+      // A figure the fact gives counts for more than a word it uses: it is what the line will show.
+      return {...x, score: terms.reduce((n, t) => n + (low.includes(t) ? (/\d/.test(t) ? 3 : 1) : 0), 0) / Math.sqrt(Math.max(1, x.p.length / 400))};
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score);
+  const kept: {i: number; p: string}[] = [];
+  let room = max - head.length;
+  for (const x of scored) {
+    const p = x.p.slice(0, 900);
+    if (p.length + 8 > room) continue;
+    kept.push({i: x.i, p});
+    room -= p.length + 8;
+  }
+  return [head, ...kept.sort((a, b) => a.i - b.i).map((x) => x.p)].join('\n[...]\n');
+}
 
 /** The script's sources, read in a browser. Pages that will not load are left out and named in the log. */
 export async function gatherSources(b: Browser, scriptFile: string): Promise<Source[]> {
   if (!existsSync(scriptFile)) return [];
   const facts: {source: string; url: string; status: string}[] = JSON.parse(readFileSync(scriptFile, 'utf8')).facts ?? [];
   const seen = new Map<string, string>();
-  for (const f of facts) if (/^https?:\/\//.test(f.url ?? '') && f.status !== 'unverified' && !seen.has(f.url)) seen.set(f.url, f.source);
+  const claims = new Map<string, string[]>();
+  for (const f of facts as {source: string; url: string; status: string; claim?: string}[]) {
+    if (!/^https?:\/\//.test(f.url ?? '') || f.status === 'unverified') continue;
+    if (!seen.has(f.url)) seen.set(f.url, f.source);
+    if (f.claim) claims.set(f.url, [...(claims.get(f.url) ?? []), f.claim]);
+  }
   const sources: Source[] = [];
   const refused = new Set<string>();
   for (const [url, name] of [...seen].slice(0, MAX_SOURCES)) {
@@ -33,11 +72,12 @@ export async function gatherSources(b: Browser, scriptFile: string): Promise<Sou
     if (refused.has(host)) continue;
     const page = await pageText(b, url);
     if ('error' in page) {
-      refused.add(host);
+      // A filing may still be kept in the Internet Archive under another address, so one refusal does not rule out the site's other pages.
+      if (archiveAddresses(url).length === 1) refused.add(host);
       log('evidence', `${host}: left out, ${page.error}`);
       continue;
     }
-    sources.push({n: sources.length + 1, name, url: page.url, title: page.title, text: page.text.replace(/\n{3,}/g, '\n\n').slice(0, MAX_TEXT)});
+    sources.push({n: sources.length + 1, name, url: page.url, title: page.title, text: excerpt(page.text.replace(/\n{3,}/g, '\n\n'), claims.get(url) ?? []), photos: page.photos, plain: /\.txt$/i.test(new URL(page.url).pathname)});
     log('evidence', `${host}: read${page.url === url ? '' : ' from the Internet Archive'}`);
   }
   return sources;
@@ -53,27 +93,53 @@ const captureSchema = z.object({
   treatment: z.enum(['redact', 'focus']).optional(),
   stack: z.boolean().optional(),
 });
+/** Or a photo of what the line names: one of a source's own, by its number there, or a free one of a named subject. */
+const photoSchema = z.object({
+  type: z.literal('photo'),
+  source: z.number().int().optional(),
+  photo: z.number().int().optional(),
+  subject: z.string().optional(),
+  credit: z.string().optional(),
+});
 const draftSchema = z.object({
   scenes: z.array(
     z.object({
       fromWord: z.number().int(),
       toWord: z.number().int(),
       layout: z.enum(['full', 'split', 'cutout_over', 'full_animation']),
-      insert: z.union([captureSchema, insertSchema]),
+      insert: z.union([captureSchema, photoSchema, insertSchema]),
       emphasis: z.array(z.number().int()).default([]),
+      move: z.enum(['right', 'down', 'up']).optional(),
+      link: z.string().optional(),
     }),
   ),
+  closing: z.string().optional(),
+  lead: photoSchema.nullish().transform((l) => l ?? undefined),
   corrections: z.array(z.object({word: z.number().int(), text: z.string().min(1)})).default([]),
 });
 
 /** Whether the speaker is only ever shown cut out in front of the evidence, or not at all: no full frame, no half and half. */
 export const cutoutOnly = (layouts: readonly Layout[]) => !layouts.includes('full') && !layouts.includes('split');
 
-export function archivePrompt(words: Word[], sources: Source[], layouts: readonly Layout[] = ['full', 'split', 'cutout_over', 'full_animation']): string {
+/** What the blueprint style adds to the director's brief: the shape of the story, which is how the camera travels over the sheet. */
+const SHAPE = `
+The story's shape. In this style every scene's insert has a place on one big sheet of paper, and a camera travels from each to the next along a ruled line. So for every scene after the first, also say how it follows from the scene before:
+- "move":"right": it is simply what comes next. The usual one.
+- "move":"down": something fell, failed, was lost or got worse: a price drops, a deal collapses, a company is sold for less. The camera drops to it.
+- "move":"up": something rose or grew. The camera climbs to it.
+Use "down" and "up" only where the line itself is about a fall or a rise, two or three times in the whole reel at most, and never both ways between the same two scenes.
+- "link": optional, on a scene with "down" or "up": the size of the change as one short figure, at most 7 characters, such as "−90%" or "9 years", set beside the line as the camera passes. Only a figure the speaker says or the sources give. Most scenes have none.
+The last scene is the closing line. During it the camera draws back until the whole sheet shows, and the speaker leaves the shot. Give it {"type":"none"} as its insert and make it "full_animation"; it should last 3 to 6 seconds.
+- "closing": beside "scenes", the story in 3 to 5 words, in the speaker's own words, such as "A tenth of the price". It is set large under the sheet in that last look.
+Each scene lasts 2.5 to 6 seconds here, a little longer than usual, so the camera has time to arrive.
+`;
+
+export function archivePrompt(words: Word[], sources: Source[], layouts: readonly Layout[] = ['full', 'split', 'cutout_over', 'full_animation'], sheet = false): string {
   const only = cutoutOnly(layouts);
   const listing = words.map((w, i) => `${i}\t${(w.startMs / 1000).toFixed(2)}\t${w.text}`).join('\n');
-  const pages = sources.map((s) => `=== SOURCE ${s.n}: ${s.name}\nPage title: ${s.title}\n${s.text}`).join('\n\n');
-  return `You are directing the edit of a short vertical talking-head reel about a true business story, in a documentary style: the speaker, and real evidence shown as paper prints on a dark desk. Below is the transcript after the clean cut, one word per line as index, start time in seconds, word. After it are the pages the script was researched from.
+  const photos = (s: Source) => (s.photos.length ? `Photos on this page, by their captions:\n${s.photos.map((c, i) => `  photo ${i + 1}: ${c}`).join('\n')}\n` : '');
+  const pages = sources.map((s) => `=== SOURCE ${s.n}: ${s.name}\nPage title: ${s.title}\n${s.plain ? 'This is a plain-text filing with no headline: ask only for "passage" captures of it. Parts are left out where it says [...].\n' : ''}${photos(s)}${s.text}`).join('\n\n');
+  return `You are directing the edit of a short vertical talking-head reel about a true business story, in a documentary style: the speaker, and real evidence ${sheet ? 'laid out on a sheet of dark blue paper' : 'shown as paper prints on a dark desk'}. Below is the transcript after the clean cut, one word per line as index, start time in seconds, word. After it are the pages the script was researched from.
 
 Write the timeline: split the transcript into consecutive scenes and choose a layout and an insert for each one.
 
@@ -93,6 +159,8 @@ Inserts:${only ? '' : '\n- {"type":"none"}'}
 - {"type":"capture","source":1,"kind":"headline","credit":"CNN · 2 April 1997"}: a screenshot of that source's headline. Add "find" with words from the headline to highlight them.
 - {"type":"capture","source":1,"kind":"passage","find":"...","credit":"CNN · 2 April 1997"}: a screenshot of the paragraph containing "find", with those words highlighted. "find" is 3 to 12 consecutive words copied exactly from the source text below, from inside one sentence. It is searched for on the page, so a paraphrase fails.
 - {"type":"capture","source":1,"kind":"read","find":"...","credit":"CNN · 2 April 1997"}: one shot that opens on that source's headline and then runs down the page to the paragraph containing "find", which is highlighted. Use it in place of a headline scene followed by a passage scene from the same source, on a scene of 4 seconds or more. At most twice.
+- {"type":"photo","source":1,"photo":2,"credit":"Reuters · CBC News"}: one of that source's own photos, by its number in the list under the source. "credit" is the photographer or agency if the caption names one, then the publisher.
+- {"type":"photo","subject":"Gerald Ratner"}: a free photo of a person, company, product, building or place the speaker names, looked up by name on Wikipedia and Wikimedia Commons. "subject" is the proper name of the thing, as its Wikipedia article is titled if it has one, such as "Michael de Guzman" rather than "the geologist"; it may be a named thing within the story, such as "Pets.com sock puppet". It takes no "credit". Not every name has a free photo, and one that has none is shown as a plain title instead, so prefer names that are well known.
 - {"type":"stat","value":"a number or short figure, e.g. $6B or 9,000","label":"<=5 words"}: a drawn ledger page on which the figure counts up, for a number the speaker says.
 - {"type":"quote","text":"<=14 words","source":"who said it, and when"}: a drawn memo on which the words are typed out. Only for words that appear in a source below, when the source is a report or a person rather than a page worth showing.
 - {"type":"headline","title":"<=4 words"}: plain type. The last resort, when the line has no evidence and no number.
@@ -117,12 +185,14 @@ ${
 - Roughly 25% of the runtime should be "full": the turns in the story, and the ending.`
 }
 - Evidence must show what that exact line says. Prefer a capture wherever a source supports the line, and choose the passage whose highlighted words make the speaker's point on their own. Do not use the same headline twice, or the same passage twice.
+- Photos. A capture proves a claim; a photo shows the thing itself, and a reel of nothing but text is dull. So wherever a line names or is about a person, a company, its product, its mascot, a building or a place, and there is a photo of exactly that, the scene shows the photo: a source's own photo whose caption says it is that thing, otherwise a "subject" photo. Go through every source's photo list before you start, and use each photo that shows something the speaker talks about, once, on the line that fits it best. Before settling on a "headline" insert for a line, try a photo first: "headline" is only for a line with nothing that can be pictured. A line whose point is a claim or a figure a source supports still gets a capture or a stat. A photo of something merely related misleads, so never stretch a caption. Up to one scene in three may be a photo, and no photo is used twice. In the first 10 seconds there should be at least one capture or photo beyond the opening scene, if any source or photo fits those lines.
+- "lead": beside "scenes", the photo the reel opens on, as a photo insert: the one picture that shows what the whole story is about, such as the company's product, its mascot, its founder or its shop. Choose the strongest and best known. It is shown in the first seconds, over the first scene, so the first scene is still a capture. It is not used again in a scene: where a second photo of the same thing exists, a scene may use that one. Leave "lead" out if no photo shows the story's subject.
 - Add no facts. A stat or quote uses only the speaker's words or the sources' words.
 - "emphasis" is 0 to 2 word indexes inside the scene: the words that carry the point.
 - "corrections" fixes caption words the transcriber clearly misheard (wrong homophone, misspelt name, missing capital). One word in, one word out. Leave it empty if the transcript is right.
-${sources.length ? '' : only ? '\nThere are no sources for this take, so use no captures and no quotes: only stat and headline inserts.\n' : '\nThere are no sources for this take, so use no captures and no quotes: only full, stat and headline, and open on "full".\n'}
+${sheet ? SHAPE : ''}${sources.length ? '' : only ? '\nThere are no sources for this take, so use no captures and no quotes: only stat and headline inserts.\n' : '\nThere are no sources for this take, so use no captures and no quotes: only full, stat and headline, and open on "full".\n'}
 Reply with only a JSON object of this shape, no prose and no code fence:
-{"scenes":[${only ? '{"fromWord":0,"toWord":7,"layout":"cutout_over","insert":{"type":"headline","title":"The Gold Rush"},"emphasis":[3]}' : '{"fromWord":0,"toWord":7,"layout":"full","insert":{"type":"none"},"emphasis":[3]}'}],"corrections":[{"word":12,"text":"fees"}]}
+{"lead":{"type":"photo","source":1,"photo":1,"credit":"Reuters · CBC News"},"scenes":[${only ? '{"fromWord":0,"toWord":7,"layout":"cutout_over","insert":{"type":"headline","title":"The Gold Rush"},"emphasis":[3]}' : '{"fromWord":0,"toWord":7,"layout":"full","insert":{"type":"none"},"emphasis":[3]}'}],${sheet ? '"closing":"A tenth of the price",' : ''}"corrections":[{"word":12,"text":"fees"}]}
 
 Transcript:
 ${listing}
@@ -143,8 +213,8 @@ export async function directArchive(
   words: Word[],
   settings: Settings,
   durationMs: number,
-  opts: {useClaude: boolean; scriptFile?: string; publicDir: string},
-): Promise<{scenes: Scene[]; words: Word[]; by: 'claude' | 'fallback' | 'draft'; note: string}> {
+  opts: {useClaude: boolean; scriptFile?: string; publicDir: string; sheet?: boolean},
+): Promise<{scenes: Scene[]; words: Word[]; by: 'claude' | 'fallback' | 'draft'; note: string; closing?: string; lead?: {src: string; aspect: number; credit: string}}> {
   const plain = () => ({...direct(words, settings, durationMs, {useClaude: false}), note: 'no evidence'});
   if (!opts.useClaude) return plain();
   let browser: Browser | null = null;
@@ -155,17 +225,53 @@ export async function directArchive(
     // The director takes minutes and holds the process while it thinks, which the browser's connection does not survive: the screenshots get a fresh one.
     browser.close();
     browser = null;
-    const draft = draftSchema.parse(askClaude(archivePrompt(words, sources, settings.layoutsEnabled)));
+    const draft = draftSchema.parse(askClaude(archivePrompt(words, sources, settings.layoutsEnabled, opts.sheet)));
     browser = await openBrowser();
     if (draft.scenes.length === 0) throw new Error('empty timeline');
     const dir = path.join(opts.publicDir, 'evidence');
     mkdirSync(dir, {recursive: true});
     let shots = 0;
     let cards = 0;
+    let photos = 0;
     const scenes = [];
+    const open = browser;
+    /** Fetch the photo a draft asks for: one of a source's own, or a free one of a named subject. */
+    const photo = async (c: z.infer<typeof photoSchema>, file: string, what: string): Promise<{src: string; aspect: number; credit: string} | {error: string}> => {
+      const src = sources.find((x) => x.n === c.source);
+      const caption = src?.photos[(c.photo ?? 0) - 1];
+      if (src && caption) {
+        const shot = await capturePhoto(open, src.url, caption, path.join(opts.publicDir, `${file}.png`));
+        return 'error' in shot ? shot : {src: `${file}.png`, aspect: shot.aspect, credit: c.credit?.trim() || src.name};
+      }
+      if (!c.subject?.trim()) return {error: 'no such photo'};
+      const free = await freePhoto(c.subject.trim(), path.join(opts.publicDir, file));
+      if ('error' in free) return free;
+      log('evidence', `${what}: "${c.subject.trim()}" is shown by Wikimedia's picture of ${free.title}${free.about ? ` (${free.about})` : ''}`);
+      return {src: `evidence/${path.basename(free.file)}`, aspect: free.aspect, credit: free.credit};
+    };
     for (const [i, s] of draft.scenes.entries()) {
       let insert: Insert;
-      if (s.insert.type !== 'capture') insert = s.insert;
+      if (s.insert.type === 'photo') {
+        const c = s.insert;
+        const src = sources.find((x) => x.n === c.source);
+        const file = `evidence/auto-${i}`;
+        const got = await photo(c, file, `scene ${i + 1}`);
+        if ('error' in got) {
+          // With no photo, the line is shown by its source's headline if it has one, and by the name alone if not.
+          log('evidence', `scene ${i + 1}: no photo, ${got.error}`);
+          const shot: Awaited<ReturnType<typeof capture>> = src ? await capture(browser, src.url, 'headline', null, path.join(opts.publicDir, `${file}.png`)) : {error: 'no source'};
+          if ('error' in shot) {
+            insert = c.subject?.trim() ? {type: 'headline', title: c.subject.trim().slice(0, 40)} : drawn({type: 'capture', source: c.source ?? 0, kind: 'headline', credit: c.credit?.trim() || src?.name || 'Source'}, src);
+            cards++;
+          } else {
+            insert = {type: 'evidence', src: `${file}.png`, credit: src!.name, aspect: shot.aspect, marks: shot.marks, dark: shot.dark};
+            shots++;
+          }
+        } else {
+          insert = {type: 'evidence', ...got};
+          photos++;
+        }
+      } else if (s.insert.type !== 'capture') insert = s.insert;
       else {
         const c = s.insert;
         const src = sources.find((x) => x.n === c.source);
@@ -184,10 +290,19 @@ export async function directArchive(
       }
       scenes.push({...s, insert});
     }
+    // The photo the reel may open on.
+    let lead: {src: string; aspect: number; credit: string} | undefined;
+    if (draft.lead) {
+      const got = await photo(draft.lead, 'evidence/lead', 'the opening');
+      if ('error' in got) log('evidence', `the opening: no photo, ${got.error}`);
+      else lead = got;
+    }
     if (cutoutOnly(settings.layoutsEnabled)) {
       // With the speaker never on their own, a scene with nothing to show keeps the evidence before it up instead.
       for (let i = scenes.length - 1; i >= 0; i--) {
         if (scenes[i].insert.type !== 'none') continue;
+        // The blueprint style's last scene shows the whole sheet, and has no insert of its own.
+        if (opts.sheet && draft.closing?.trim() && i === scenes.length - 1 && i > 0) continue;
         const into = scenes[i - 1] ?? scenes[i + 1];
         if (!into) throw new Error('no scene has anything to show');
         if (i > 0) into.toWord = scenes[i].toWord;
@@ -198,7 +313,7 @@ export async function directArchive(
       for (const s of scenes) if (!settings.layoutsEnabled.includes(s.layout)) s.layout = 'cutout_over';
     }
     const made = direct(words, settings, durationMs, {useClaude: false, draft: {scenes, corrections: draft.corrections}});
-    return {...made, by: 'claude', note: `${shots} screenshots from ${sources.length} sources, ${cards} drawn instead`};
+    return {...made, by: 'claude', note: `${shots} screenshots${photos ? ` and ${photos} photos` : ''} from ${sources.length} sources, ${cards} drawn instead`, closing: opts.sheet ? draft.closing?.trim().slice(0, 40) || undefined : undefined, lead};
   } catch (e) {
     log('direct', `archive timeline failed, using the rule-based director: ${(e as Error).message}`);
     return plain();

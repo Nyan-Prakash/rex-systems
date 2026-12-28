@@ -15,7 +15,7 @@ import {fileURLToPath} from 'node:url';
 const API_VERSION = 'v27.0';
 const GRAPH = `https://graph.facebook.com/${API_VERSION}`;
 
-export const LIMITS = {captionChars: 2200, hashtags: 30, mentions: 20, bytes: 300 * 1024 * 1024};
+export const LIMITS = {captionChars: 2200, hashtags: 30, mentions: 20, bytes: 300 * 1024 * 1024, commentChars: 2200, commentHashtags: 4};
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const secretsDir = path.join(root, '.secrets');
@@ -48,6 +48,14 @@ export function captionProblem(caption: string): string | null {
   const tags = count(/#[\p{L}\p{N}_]+/gu), mentions = count(/(?<![\p{L}\p{N}_.])@[\w.]+/gu);
   if (tags > LIMITS.hashtags) return `The caption has ${tags} hashtags. Instagram allows ${LIMITS.hashtags}.`;
   if (mentions > LIMITS.mentions) return `The caption mentions ${mentions} accounts. Instagram allows ${LIMITS.mentions}.`;
+  return null;
+}
+
+/** Why a comment cannot be posted, or null if it can. An empty comment is fine: none is posted. */
+export function commentProblem(comment: string): string | null {
+  if (comment.length > LIMITS.commentChars) return `The comment is ${comment.length} characters. Instagram allows ${LIMITS.commentChars}.`;
+  const tags = comment.match(/#[\p{L}\p{N}_]+/gu)?.length ?? 0;
+  if (tags > LIMITS.commentHashtags) return `The comment has ${tags} hashtags. Instagram allows ${LIMITS.commentHashtags} in a comment.`;
   return null;
 }
 
@@ -164,6 +172,20 @@ export function disconnect() {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * How far into a video its cover frame is, in milliseconds, from the props it was rendered with. An animated opening
+ * begins in mid-movement, so the cover is taken a moment after its big moment has landed, when everything in it can be
+ * read and the speaker is in shot. A reel that opens with no animation keeps its first frame (undefined).
+ */
+export function coverMs(props: {durationMs?: number; style?: string; opening?: {hitMs: number; endMs: number}} | null | undefined): number | undefined {
+  if (!props) return undefined;
+  const o = props.opening;
+  // The blueprint style throws its first card on and slides the speaker in over the first two thirds of a second.
+  const at = o ? Math.min(o.hitMs + 600, o.endMs - 300) : props.style === 'blueprint' ? 1000 : 0;
+  const within = Math.min(at, (props.durationMs ?? Infinity) - 500);
+  return within > 0 ? Math.round(within) : undefined;
+}
+
 export type PublishResult = {mediaId: string; permalink: string | null; username: string};
 /**
  * A trial reel is shown only to people who do not follow the account. MANUAL: the creator
@@ -173,13 +195,13 @@ export type PublishResult = {mediaId: string; permalink: string | null; username
 export type Trial = 'MANUAL' | 'SS_PERFORMANCE';
 
 /**
- * Post one video as a Reel. It is public as soon as this resolves.
+ * Post one video as a Reel. It is public as soon as this resolves. `coverMs` is how far into the video its cover frame is.
  *
  * The file is sent straight from this machine (a resumable upload). If
  * Instagram refuses that and `publicUrl` is given, the video is offered at
  * that URL instead and Instagram fetches it.
  */
-export async function publishReel(opts: {file: string; caption: string; shareToFeed: boolean; trial?: Trial; publicUrl?: () => string; onStage?: (stage: Stage) => void}): Promise<PublishResult> {
+export async function publishReel(opts: {file: string; caption: string; shareToFeed: boolean; trial?: Trial; coverMs?: number; publicUrl?: () => string; onStage?: (stage: Stage) => void}): Promise<PublishResult> {
   const a = await account();
   if (!a) throw new Error('Instagram is not connected.');
   const problem = captionProblem(opts.caption);
@@ -197,18 +219,31 @@ export async function publishReel(opts: {file: string; caption: string; shareToF
     media_type: 'REELS',
     caption: opts.caption,
     access_token: token,
+    // The frame shown on the grid and before the reel plays. Left out, Instagram takes the very first one.
+    ...(opts.coverMs ? {thumb_offset: String(Math.round(opts.coverMs))} : {}),
     ...(opts.trial ? {trial_params: JSON.stringify({graduation_strategy: opts.trial})} : {share_to_feed: String(opts.shareToFeed)}),
   };
   let containerId: string;
   let direct: {id: string; uri?: string} | null = null, refusal = '';
-  try {
-    direct = await post(`${GRAPH}/${a.userId}/media`, {...common, upload_type: 'resumable'});
-  } catch (err) {
-    refusal = (err as Error).message;
+  let unsure = false;
+  // With a public address set, Instagram fetches the video itself: sending the file from here has been failing
+  // with "Request processing failed" and leaving the video unprocessed.
+  if (!opts.publicUrl) {
+    try {
+      direct = await post(`${GRAPH}/${a.userId}/media`, {...common, upload_type: 'resumable'});
+    } catch (err) {
+      refusal = (err as Error).message;
+    }
   }
   if (direct?.uri) {
     containerId = direct.id;
-    await call(direct.uri, {method: 'POST', headers: {Authorization: `OAuth ${token}`, offset: '0', file_size: String(size)}, body: await readFile(opts.file)});
+    // The upload server sometimes answers "Request processing failed" when it has the whole file and is only slow to
+    // look at it: the video goes on to be processed all the same. So that answer is not taken as the end of it; what
+    // Instagram says about the video itself, below, decides.
+    await call(direct.uri, {method: 'POST', headers: {Authorization: `OAuth ${token}`, offset: '0', file_size: String(size)}, body: await readFile(opts.file)}).catch((err: Error) => {
+      if (!/processing failed/i.test(err.message)) throw err;
+      unsure = true;
+    });
   } else if (opts.publicUrl) {
     containerId = (await post(`${GRAPH}/${a.userId}/media`, {...common, video_url: opts.publicUrl()})).id;
   } else {
@@ -222,7 +257,7 @@ export async function publishReel(opts: {file: string; caption: string; shareToF
     if (s.status_code === 'FINISHED') break;
     if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') logFailure(`${GRAPH}/${containerId}`, undefined, {processing: s, waitedMs: waited});
     if (s.status_code === 'ERROR' || s.status_code === 'EXPIRED') throw new Error(`Instagram could not process the video${s.status ? `: ${s.status}` : '.'}`);
-    if (waited >= 10 * 60_000) throw new Error('Instagram was still processing the video after 10 minutes.');
+    if (waited >= 10 * 60_000) throw new Error(unsure ? 'Instagram said the upload failed ("Request processing failed") and had not finished processing the video after 10 minutes, so nothing was posted. Posting again the same way has ended the same way; setting PUBLIC_BASE_URL, so Instagram fetches the video itself, is the other route (see the README).' : 'Instagram was still processing the video after 10 minutes.');
     await sleep(10_000);
   }
 
@@ -231,6 +266,14 @@ export async function publishReel(opts: {file: string; caption: string; shareToF
   const mediaId = String(published.id);
   const permalink = await get(mediaId, {fields: 'permalink', access_token: token}).then((m) => (m.permalink as string) ?? null, () => null);
   return {mediaId, permalink, username: a.username};
+}
+
+/** Post a comment under one of the account's own Reels, as the account. The token needs leave to manage comments. */
+export async function comment(mediaId: string, message: string): Promise<string> {
+  const a = await account();
+  if (!a) throw new Error('Instagram is not connected.');
+  const r = await post(`${GRAPH}/${mediaId}/comments`, {message, access_token: a.accessToken});
+  return String(r.id);
 }
 
 /** The numbers read back for a Reel. The watch times are in milliseconds. */

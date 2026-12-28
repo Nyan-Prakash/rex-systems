@@ -1,11 +1,12 @@
 /**
  * Checks on a written script. They run in code, on every view, so hand edits are checked too.
  *
- * Two levels. A "fail" is about accuracy, or about one of the niche profile's own bans: it stops a script
- * being called ready to film. A "hint" is about how the story is told: it is a question for the creator
+ * Two levels. A "fail" is about accuracy, about one of the niche profile's own bans, or about a telling too
+ * thin to be the story (well short of its length, or resting on too few facts): it stops a script being
+ * called ready to film. A "hint" is about how the story is told: it is a question for the creator
  * and never blocks. Every threshold here is a first guess, so tune them against your own taste.
  */
-export type Tells = 'who' | 'claim' | 'how' | 'outcome' | 'after' | 'detail';
+export type Tells = 'who' | 'claim' | 'how' | 'outcome' | 'caught' | 'after' | 'detail';
 export type Fact = {
   id: string;
   claim: string;
@@ -32,7 +33,7 @@ export type Line = {
 };
 /** What an opening gives away. Tests are counted by these names, so they stay fixed. */
 export type Gives = 'hint' | 'outcome' | 'nothing';
-export type Plan = {gives: Gives; question: string; worst: string; lastFact: string; leftOut?: string};
+export type Plan = {gives: Gives; question: string; worst: string; lastFact: string; leftOut?: string; /** Who the listener is with, what they stand to lose, and why now. */ stakes?: string; /** The fact that shows the listener guessed wrong, and what they were led to expect. */ fake?: string; fakeNote?: string; /** The whole story in one sentence, which every line is a step of. */ story?: string; /** The one way size is said, for example "the total price in US dollars". */ measure?: string};
 export type Patch = {line: number; cut?: string; say?: string; facts?: string[]};
 export type Opening = {gives: Gives; say: string; text: string; facts: string[]; question: string; patches: Patch[]};
 export type Checked = {idea: {seconds: number; subject?: string; known?: boolean}; facts: Pick<Fact, 'id' | 'claim' | 'status' | 'tells' | 'care' | 'careWords'>[]; beats: Line[]; plan?: Plan; caption?: string};
@@ -40,6 +41,12 @@ export type Check = {level: 'fail' | 'hint'; ok: boolean; label: string; detail:
 
 /** Words to say, straight from the niche profile. */
 export const BUDGET: Record<number, number> = {30: 75, 60: 140, 90: 210};
+/** A telling under this share of its budget is too short to hold the story. The "Length" hint still asks about anything 10% off. */
+export const SHORT_OF = 0.8;
+/** Different facts a telling has to rest on before it counts as a run of events and not a summary. Your kept 60- and 90-second scripts rest on 9 to 14. */
+export const FACTS_NEEDED: Record<number, number> = {30: 4, 60: 7, 90: 9};
+/** The checks that say a telling is too thin. The engine writes such a telling again before it shows it. */
+export const THIN = ['Long enough to tell the story', 'Enough happens'];
 
 const count = (s: string) => (s.trim().match(/\S+/g) ?? []).length;
 const sentences = (s: string) => s.split(/(?<=[.?!])["”]?\s+/).filter(Boolean);
@@ -64,10 +71,15 @@ export function numbersIn(text: string): number[] {
   let acc: number | null = null; // thousands and millions already read, as in "two hundred twenty thousand five hundred"
   let bareOne = false, digits = false, spoken = false;
   const flush = () => { if (cur !== null || acc !== null) { const v = (acc ?? 0) + (cur ?? 0); if (!(bareOne && v === 1)) out.push(v); } cur = acc = null; bareOne = false; spoken = false; };
+  let skip = 0;
   tokens.forEach((t, i) => {
+    if (skip) { skip--; return; }
     const afterDigits = digits; digits = false;
     const next = tokens[i + 1] ?? '', afterHundred = cur !== null && spoken && cur >= 100 && cur % 100 === 0;
-    if (/^\d/.test(t)) { flush(); cur = parseFloat(t); digits = true; }
+    // "four and a half billion" and "four point five billion" are one number.
+    if (t === 'and' && cur !== null && next === 'a' && tokens[i + 2] === 'half') { cur += 0.5; skip = 2; bareOne = false; digits = afterDigits; }
+    else if (t === 'point' && cur !== null && next in SMALL && SMALL[next] < 10) { cur += SMALL[next] / 10; skip = 1; bareOne = false; digits = afterDigits; }
+    else if (/^\d/.test(t)) { flush(); cur = parseFloat(t); digits = true; }
     else if (afterDigits && t in SHORT && cur !== null) { cur *= SHORT[t]; flush(); }
     else if (t in SMALL) {
       const v = SMALL[t];
@@ -137,6 +149,14 @@ const LESSON = /\b(\w+ (means|is when|is where)|(that's|that is|it's|which is) c
 const TIME_OPENER = /^(and |but |so )?(then|next|later|after that|eventually|soon after|by \d{4}|in \d{4}|on (january|february|march|april|may|june|july|august|september|october|november|december) \d|in (january|february|march|april|may|june|july|august|september|october|november|december)\b|(a|one|two|three|four|five|six|\d+) (days?|weeks?|months?|years?) later|(the|that) (next|following)? ?(day|week|month|year|january|february|march|april|may|june|july|august|september|october|november|december))\b/i;
 const JOIN = /\b(so|but|because)\b/i;
 const SUMMARY_END = /^(so|in the end|ultimately|turns out|and that'?s)\b/i;
+/** How the news says a thing it will not stand behind. A person in the story saying it ("the chairman says") is fine. */
+const REPORTED = /\b(according to|(one|a|some|several|news) (news )?reports?\b|reports? (said|say|says)|reportedly|sources? (said|say|says))/i;
+const PER_SHARE = /\b(a|per|each) share\b/i;
+const TOTAL = /\b(million|billion|trillion)\b/i;
+/** Numbers a telling can carry before it starts to sound like a list: one more than the writer is asked to keep to. */
+const NUMBERS: Record<number, number> = {30: 3, 60: 5, 90: 6};
+/** A figure spelled out in words. The creator reads off a screen, so figures are written in digits. */
+const SPELLED = /\b((ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b|(one|two|three|four|five|six|seven|eight|nine)(-| )?(and a half |point \w+ )?(hundred|thousand|million|billion|trillion|percent|dollars?|days?|weeks?|months?|years?|tons?|miles?|feet|pounds?)\b)/i;
 const DOLLARS = /\$|\b(dollars?|bucks?)\b/i;
 const OTHER_MONEY = /£|€|¥|\b(pounds?|euros?|yen|deutsche ?marks?|francs?|rupees?|pesos?|yuan|rubles?|roubles?|lira|krona|kronor|kroner)\b/i;
 /** A dollar that is not American: [how the fact writes it, the word the line must say, its name]. */
@@ -188,7 +208,7 @@ export function check(s: Checked, pace = 140): Check[] {
     const said = `${b.say} ${b.text}`, cs = claimsOf(b).filter(Boolean);
     if (!DOLLARS.test(said) || !cs.length) return [];
     // What is said and what is shown are judged apart: "C$6 billion" on screen is right even when the line only says "that six billion".
-    const bare = (inFact: RegExp, inLine: RegExp) => (DOLLARS.test(b.say) && !inLine.test(b.say)) || (DOLLARS.test(b.text) && !inLine.test(b.text) && !inFact.test(b.text));
+    const bare = (inFact: RegExp, inLine: RegExp) => (DOLLARS.test(b.say) && !inLine.test(b.say) && !inFact.test(b.say)) || (DOLLARS.test(b.text) && !inLine.test(b.text) && !inFact.test(b.text));
     const p = FOREIGN.filter(([inFact, inLine]) => cs.some((c) => inFact.test(c)) && !cs.some((c) => /\bUS\$|\bUSD\b|U\.?S\.? dollars?/i.test(c)) && bare(inFact, inLine)).map(([, , word]) => `${n(i)} says dollars; its fact is in ${word} dollars.`);
     if (!p.length && !cs.some((c) => DOLLARS.test(c)) && cs.some((c) => OTHER_MONEY.test(c))) p.push(`${n(i)} says dollars; its facts give no dollar figure.`);
     return p;
@@ -235,8 +255,15 @@ export function check(s: Checked, pace = 140): Check[] {
     add('fail', 'Caption stays on the fact sheet', p);
   }
 
-  /* ===== hints: how it is told. Shown to you; they never block ===== */
+  // A thin telling: the facts in it may all be right, and the story is still not there. Both thresholds are taste; they sit at the top of this file.
   const target = BUDGET[s.idea.seconds] ?? Math.round((s.idea.seconds * 140) / 60);
+  add('fail', THIN[0], total < target * SHORT_OF ? [`${total} words against a budget of ${target}. That is too short to tell this story: events are missing, not words. Go back to the fact sheet for what happened.`] : [], `${total} words against a budget of ${target}.`);
+  const rested = new Set(L.flatMap((b) => b.facts).filter((id) => byId.has(id) && byId.get(id)!.status !== 'unverified'));
+  const needed = Math.max(3, Math.min(FACTS_NEEDED[s.idea.seconds] ?? Math.round(s.idea.seconds / 9), usable.length - 1));
+  const unused = (['how', 'outcome', 'caught', 'after', 'detail'] as const).map((t) => [t, usable.filter((f) => f.tells === t && !rested.has(f.id)).map((f) => f.id)] as const).filter(([, ids]) => ids.length).map(([t, ids]) => `${t}: ${ids.join(', ')}`);
+  add('fail', THIN[1], rested.size < needed ? [`The script rests on ${rested.size} different facts, and a ${s.idea.seconds}-second telling needs at least ${needed}. It sums the story up and leaves out what happened.${unused.length ? ` Not used yet (${unused.join('; ')}).` : ''}`] : [], `The script rests on ${rested.size} different facts.`);
+
+  /* ===== hints: how it is told. Shown to you; they never block ===== */
   add('hint', 'Length', Math.abs(total - target) > target * 0.1 ? [`${total} words against a budget of ${target}.`] : [], `${total} words: about ${Math.round((total * 60) / 140)} s at 140 words a minute, about ${Math.round((total * 60) / pace)} s at your pace (${pace}).`);
 
   const first = L[0], last = L[L.length - 1];
@@ -256,6 +283,9 @@ export function check(s: Checked, pace = 140): Check[] {
   const sents = L.flatMap((b, i) => sentences(b.say).map((t) => ({t, i})));
   const timeLed = sents.filter((x) => TIME_OPENER.test(x.t));
   add('hint', 'Told, not listed by date', timeLed.length >= 2 && timeLed.length / sents.length > 0.11 ? [`${timeLed.length} of ${sents.length} sentences open on a time word (lines ${[...new Set(timeLed.map((x) => x.i + 1))].join(', ')}). Join by cause, or cut the date.`] : []);
+  // The fall has a cause: a script that says how it ended also says what brought it down, when the sheet knows.
+  const caught = usable.filter((f) => f.tells === 'caught'), ended = L.findIndex((b) => b.facts.some((id) => byId.get(id)?.tells === 'outcome'));
+  if (caught.length && ended >= 0) add('hint', 'The fall has a cause', caught.some((f) => rested.has(f.id)) ? [] : [`${n(ended)} says how it ended, and no line says what brought it down. The listener is left asking how they got caught. The fact sheet has it (${caught.map((f) => f.id).join(', ')}).`]);
   add('hint', 'Lines follow from each other', JOIN.test(all) ? [] : ['No "so", "but" or "because" anywhere. Either nothing causes anything in this telling, or the links are missing.']);
 
   const marked = L.map((b, i) => (i === 0 || b.mark === 'turn' || b.mark === 'opens' || isQuestion(b) ? i : -1)).filter((i) => i >= 0);
@@ -275,6 +305,28 @@ export function check(s: Checked, pace = 140): Check[] {
       if (!on.some((i) => aboutDeath(L[i]) || (L[i + 1] && (isReaction(L[i + 1]) || isQuestion(L[i + 1]))))) wp.push(`Nothing reacts to the most ridiculous fact (${on.map((i) => n(i).toLowerCase()).join(', ')}).`);
     }
     add('hint', 'The most ridiculous fact is built up to', wp);
+  }
+
+  // The four moves: stakes, the big question, the head fake, the re-hook. Only scripts planned with them are checked for them.
+  if (s.plan?.story !== undefined || s.plan?.stakes !== undefined || s.plan?.fake) {
+    add('hint', 'Something is at stake', s.plan.stakes ? [] : ['The plan names no stakes: who the listener is with, what they stand to lose, and why now.']);
+    const hp: string[] = [];
+    if (!s.plan.fake) hp.push('The plan names no head fake: what the listener is led to expect, and the fact that shows what happened instead.');
+    else {
+      const on = L.map((b, i) => (i > 0 && b.facts.includes(s.plan!.fake!) ? i : -1)).filter((i) => i >= 0), at = on.find((i) => L[i].mark === 'turn') ?? on[0];
+      if (at === undefined) hp.push(`No line after the opening uses ${s.plan.fake}, the head fake.`);
+      else {
+        if (L[at].mark !== 'turn') hp.push(`${n(at)} carries the head fake but is not written as a turn.`);
+        if (at < 2) hp.push(`${n(at)} is the head fake, with nothing before it to build the wrong guess.`);
+        if (endsAt(at) > 0.75) hp.push(`${n(at)} lands the head fake ${Math.round(endsAt(at) * 100)}% of the way in. It belongs before the last third.`);
+        // A reaction may sit between the head fake and the new question.
+        const next = L.slice(at + 1, at + 3), last = at >= L.length - 2;
+        if (!last && !next.some((b) => b.mark === 'opens' || b.mark === 'turn' || isQuestion(b))) hp.push(`Nothing re-hooks after the head fake (${n(at).toLowerCase()}). The next line opens a new question.`);
+      }
+    }
+    add('hint', 'The head fake lands, and is followed by a re-hook', hp);
+    const lastOpen = Math.max(...marked), tail = L.slice(lastOpen + 1).reduce((x, b) => x + count(b.say), 0);
+    add('hint', 'The last loop is still open near the end', planned && total && tail > total * 0.4 ? [`The last ${tail} words (from line ${lastOpen + 2}) open nothing new. The listener knows how it comes out and is only waiting for it to end.`] : []);
   }
 
   const reactions = L.map((b, i) => (isReaction(b) ? i : -1)).filter((i) => i >= 0);
@@ -306,7 +358,8 @@ export function check(s: Checked, pace = 140): Check[] {
 
   const lastSent = sentences(last?.say ?? '').pop() ?? '';
   const ep: string[] = [];
-  if (first && last && L.length > 1 && last.facts.some((id) => firstFacts.includes(id))) ep.push(`The last line rests on a fact the opening already used (${last.facts.filter((id) => firstFacts.includes(id)).join(', ')}).`);
+  // The last line may stand its new fact next to the opening's. It is stale only when it has nothing the opening did not.
+  if (first && last && L.length > 1 && last.facts.length && last.facts.every((id) => firstFacts.includes(id))) ep.push(`The last line rests only on facts the opening already used (${last.facts.join(', ')}).`);
   if (count(lastSent) > 12) ep.push(`The last sentence is ${count(lastSent)} words.`);
   if (SUMMARY_END.test(lastSent) || SUPER.test(lastSent)) ep.push('The last sentence reads as a summary.');
   if (last && isReaction(last)) ep.push('The last line is a reaction, not a new fact.');
@@ -321,6 +374,12 @@ export function check(s: Checked, pace = 140): Check[] {
   add('hint', 'Said, not written', L.flatMap((b, i) => { const m = unquoted(b.say).match(WRITTEN); return m ? [`${n(i)} says "${m[0]}", which people write and do not say.`] : []; }));
   add('hint', 'The opening gives something to picture', L.length && VAGUE.test(unquoted(L[0].say)) && !numbersIn(L[0].say).length ? [`The opening says "${unquoted(L[0].say).match(VAGUE)![0]}" and no number. Say the number.`] : []);
   add('hint', 'One adjective, not two', L.flatMap((b, i) => { const m = unquoted(b.say).match(/\b(a|an|the|this|that|its|their|his|her)\s+([a-z]+),\s+([a-z-]+)\s+[a-z]+/i); return m && !/^(and|but|so|or|which|who|then|a|an|the|this|that|its|their|his|her|he|she|it|they|we|you|i|one|some|there|people|nobody|somebody)$/i.test(m[3]) && !/^(and|but|so|or|which|who|then|time|year|day|week|month|point|way)$/i.test(m[2]) ? [`${n(i)} stacks two describing words ("${m[2]}, ${m[3]}"). Keep one.`] : []; }));
+  const totals = L.some((b) => TOTAL.test(unquoted(b.say)));
+  add('hint', 'One thing is measured one way', L.flatMap((b, i) => (totals && PER_SHARE.test(unquoted(b.say)) ? [`${n(i)} gives a price per share, and the script gives totals elsewhere. A listener cannot compare the two. Say the total, or say what happened with no number.`] : [])));
+  const said = [...new Set(L.flatMap((b) => numbersIn(unquoted(b.say))))], most = NUMBERS[s.idea.seconds] ?? 5;
+  add('hint', 'A few numbers, not a list of them', said.length > most ? [`The script says ${said.length} different numbers (${said.map(show).join(', ')}). Keep the ones the story turns on, ${most - 1} at most, and cut the lines that are only there for a number.`] : []);
+  add('hint', 'Told, not reported', L.flatMap((b, i) => { const m = unquoted(b.say).match(REPORTED); return m ? [`${n(i)} says "${m[0]}", which is how the news talks. If the story needs the fact, a person in it says it. If not, cut the line.`] : []; }));
+  add('hint', 'Figures are in digits', L.flatMap((b, i) => { const m = unquoted(b.say).match(SPELLED); return m ? [`${n(i)} spells out a number ("${m[0]}"). Write it in digits, such as "$45 billion" or "6 months".`] : []; }));
   add('hint', 'American units', (() => { const sheet = s.facts.map((f) => f.claim).join(' '); const usd = /US\$|U\.?S\.? dollars?|\bUSD\b/i.test(sheet), tons = /\btons?\b/i.test(sheet); return L.flatMap((b, i) => [...(usd && FOREIGN.some(([, inLine]) => inLine.test(unquoted(b.say))) ? [`${n(i)} says a foreign currency, and the fact sheet has a US-dollar figure. Say that one if it is the same thing.`] : []), ...(tons && /\bounces?\b/i.test(unquoted(b.say)) ? [`${n(i)} says ounces, and the fact sheet has it in tons.`] : [])]); })());
   add('hint', 'No vocabulary lesson', L.flatMap((b, i) => (LESSON.test(b.say) ? [`${n(i)} looks like it defines a term.`] : [])));
   add('hint', 'No stock phrases', L.flatMap((b, i) => STOCK.filter(([re]) => re.test(b.say)).map(([, name]) => `${n(i)} has ${name}.`)), 'No stock phrases found.');
@@ -395,7 +454,7 @@ export function parseScript(text: string, ids: Set<string>): Parsed {
   const field = (name: string) => (planText.match(new RegExp(`^[-* \\t]*${name}[ \\t]*:[ \\t]*(.+)$`, 'im'))?.[1] ?? '').trim().replace(/^\((.*)\)$/, '$1').trim();
   const factIn = (v: string) => (v.match(/[A-Za-z]\w*/g) ?? []).find((t) => ids.has(t)) ?? '';
   const gives = field('opening gives').toLowerCase().match(/hint|outcome|nothing/)?.[0] as Gives | undefined;
-  const plan: Plan | undefined = gives ? {gives, question: field('question it leaves'), worst: factIn(field('most ridiculous fact')), lastFact: factIn(field('last line rests on')), leftOut: field('left out')} : undefined;
+  const plan: Plan | undefined = gives ? {gives, question: field('question it leaves'), worst: factIn(field('most ridiculous fact')), lastFact: factIn(field('last line rests on')), leftOut: field('left out'), ...(field('stakes') ? {stakes: field('stakes')} : {}), ...(factIn(field('head fake')) ? {fake: factIn(field('head fake')), fakeNote: field('head fake')} : {}), ...(field('the story') ? {story: field('the story')} : {}), ...(field('measure') ? {measure: field('measure')} : {})} : undefined;
 
   const beats: Line[] = [];
   let inOptions = false;

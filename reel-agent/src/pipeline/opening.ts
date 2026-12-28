@@ -17,7 +17,8 @@ const upTo = (n: number) => z.string().trim().max(n).default('');
 const hit = z.number().int();
 /** What Claude writes for each template: its blanks, and the numbers of the words its moments land on. */
 const BLANKS = {
-  number: z.object({label: short(34), prefix: upTo(3), value: z.number().positive(), suffix: upTo(3), unit: upTo(12), stamp: upTo(10), hit}),
+  pile: z.object({value: short(7), line: upTo(20), second: hit, hit}),
+  number: z.object({label: short(34), prefix: upTo(3), value: z.number().positive(), suffix: upTo(3), unit: upTo(12), stamp: upTo(10), after: z.object({value: z.number().positive(), label: upTo(34), note: upTo(26)}).nullish().transform((a) => a ?? undefined), hit}),
   blackout: z.object({left: upTo(22), right: upTo(18), text: short(130), hidden: short(20), hit}),
   versus: z.object({leftLabel: short(18), leftValue: short(22), rightLabel: short(18), rightValue: short(22), loser: z.enum(['left', 'right']), second: hit, hit}),
   casefile: z.object({name: short(20), lines: z.array(z.object({label: short(9), value: short(26)})).min(1).max(3), stamp: short(14), hit}),
@@ -39,7 +40,7 @@ function openingEnd(words: Word[]): number {
   return Math.round(Math.min(6500, Math.max(3800, (last?.endMs ?? 4500) + 900)));
 }
 
-const prompt = (script: {facts?: {claim: string; status?: string}[]; corrections?: string; idea?: {title?: string; story?: string}}, heard: Word[], learned?: string) => `You are designing the first seconds of a short vertical video. The speaker says the opening line below. Above their head an animation plays, timed to their words. There are seven animation templates. Say how well each fits THIS story, then fill in the three that fit best. Reply with one JSON object and nothing else.
+const prompt = (script: {facts?: {claim: string; status?: string}[]; corrections?: string; idea?: {title?: string; story?: string}}, heard: Word[], learned?: string, only?: OpeningKind[], must?: OpeningKind) => `You are designing the first seconds of a short vertical video. The speaker says the opening line below. Above their head an animation plays, timed to their words. There are eight animation templates. Say how well each fits THIS story, then fill in the three that fit best. Reply with one JSON object and nothing else.
 
 The opening as it was said, each word with its number:
 ${heard.map((w, i) => `${i}:${w.text}`).join(' ')}
@@ -56,10 +57,11 @@ Rules:
 - Fill in exactly the three templates with the highest fit, best first, and no two from the same group. If fewer than three score 5 or more, fill in only those.
 - "hit" is the number of the word on which the animation's big moment lands: the word in the opening that carries the surprise, in its second half. "second", where there is one, is an earlier word.
 - Text must fit its limit. Keep it plain: no hashtags, no emoji.
-${learned ? `- What earlier tests on this account showed (a template that keeps winning breaks a tie; one that keeps losing needs a clearly better fit): ${learned}` : ''}
+${must ? `- This take has a photo of its subject, so "${must}" is always one of the three you fill in, whatever its fit.\n` : ''}${only ? `- This video's style can only draw these templates, so choose among them alone: ${only.join(', ')}.\n` : ''}${learned ? `- What earlier tests on this account showed (a template that keeps winning breaks a tie; one that keeps losing needs a clearly better fit): ${learned}` : ''}
 
 The templates, by group:
-- number (group number): one big number races up, then on "hit" it is smashed and stamped. {"kind":"number","label":"what the number is, max 34 chars","prefix":"£ or $ or empty","value":500,"suffix":"% or empty","unit":"million, or empty","stamp":"one word stamped on it at hit, max 10 chars, e.g. GONE or FAKE; empty if the number is not something lost or false","hit":0}
+- pile (group photo): a photo of the story's subject lands, the page that proves the opening line is thrown down over its corner and its key words are marked, then on "hit" one figure is stamped over both. The photo and the page are found for you; you write only the figure. {"kind":"pile","value":"the figure the opening line turns on, written short, max 7 chars, e.g. $82M or 96% or 9 MONTHS","line":"what the figure is or what became of it, max 20 chars, e.g. They got it anyway","second":0,"hit":0}  ("second" is the word on which the proof is thrown down, a few words in)
+- number (group number): one big number races up, then on "hit" it is smashed and stamped. {"kind":"number","label":"what the number is, max 34 chars","prefix":"£ or $ or empty","value":500,"suffix":"% or empty","unit":"million, or empty","stamp":"one word stamped on it at hit, max 10 chars, e.g. GONE or FAKE; empty if the number is not something lost or false","after":{"value":50,"label":"what the smaller figure is, max 34 chars","note":"what that makes it, max 26 chars, e.g. A tenth of the offer"},"hit":0}  ("after" only when the script itself gives a second figure, in the same unit and with the same prefix, that the first came down to; otherwise null)
 - countdown (group number): a counter runs from one number to another and stops dead on "hit": seconds, days, years, a price falling. {"kind":"countdown","label":"what is counted, max 34 chars","from":10,"to":0,"unit":"max 8 chars, e.g. SEC, DAYS; empty for years","after":"what it came to, max 26 chars","hit":0}
 - blackout (group quote): a typed note writes itself; its last words sit under a black bar that is ripped off on "hit". {"kind":"blackout","left":"place or source, max 22 chars","right":"the date, max 18 chars","text":"one sentence that sets up the hidden words and stops just before them, max 130 chars","hidden":"the words under the bar, max 20 chars: the quote or fact that is the surprise","hit":0}
 - versus (group comparison): two cards face each other, before and after, promised and delivered, claimed and true; on "hit" the loser is crossed out. {"kind":"versus","leftLabel":"max 18 chars","leftValue":"max 22 chars, shorter is better","rightLabel":"max 18 chars","rightValue":"max 22 chars","loser":"left or right","second":0,"hit":0}  ("second" is the word on which the right card comes in)
@@ -68,30 +70,32 @@ The templates, by group:
 - stack (group arc): blocks stack up while the rise is described and topple on "hit". For a rise and a fall. {"kind":"stack","label":"what was built, max 34 chars","top":"the height of it, max 16 chars, e.g. 2,500 stores","after":"what was left, max 16 chars","hit":0}
 
 Reply in this shape:
-{"fit": {"number": 0, "countdown": 0, "blackout": 0, "versus": 0, "casefile": 0, "map": 0, "stack": 0}, "openings": [ {...}, {...}, {...} ]}`;
+{"fit": {"pile": 0, "number": 0, "countdown": 0, "blackout": 0, "versus": 0, "casefile": 0, "map": 0, "stack": 0}, "openings": [ {...}, {...}, {...} ]}`;
 
 /** The openings for a take, written once: they are kept beside the run so every version of it is cut from the same ones. */
-export function writeOpenings(file: string, scriptFile: string | undefined, words: Word[], learned?: string): Openings {
+export function writeOpenings(file: string, scriptFile: string | undefined, words: Word[], learned?: string, only?: OpeningKind[], must?: OpeningKind): Openings {
   if (existsSync(file)) {
     const kept: Openings = JSON.parse(readFileSync(file, 'utf8'));
-    return {...kept, picked: kept.picked ?? (Object.keys(kept.made) as OpeningKind[])};
+    const picked = kept.picked ?? (Object.keys(kept.made) as OpeningKind[]);
+    return {...kept, picked: only ? picked.filter((k) => only.includes(k)) : picked};
   }
   const endMs = openingEnd(words);
   const out: Openings = {endMs, picked: [], made: {}};
   if (scriptFile && existsSync(scriptFile)) {
     const heard = words.filter((w) => w.startMs < endMs - 500);
-    const r = reply.parse(askClaude(prompt(JSON.parse(readFileSync(scriptFile, 'utf8')), heard, learned)));
+    const r = reply.parse(askClaude(prompt(JSON.parse(readFileSync(scriptFile, 'utf8')), heard, learned, only, must)));
     out.fit = r.fit;
     const at = (i: number) => heard[Math.max(0, Math.min(heard.length - 1, i))].startMs;
     // The big moment needs room after it to be seen, and room before it to be set up.
     const land = (i: number) => Math.min(endMs - 1300, Math.max(1500, at(i)));
     const groups = new Set<string>();
     for (const raw of r.openings) {
-      if (out.picked.length === 3 || out.made[raw.kind] || groups.has(OPENING_GROUP[raw.kind])) continue;
+      if (out.picked.length === 3 || out.made[raw.kind] || groups.has(OPENING_GROUP[raw.kind]) || (only && !only.includes(raw.kind))) continue;
       // An opening whose blanks came back wrong is left out; the others stand.
       const b = BLANKS[raw.kind].safeParse(raw);
       if (!b.success) continue;
       const {hit: h, second, ...blanks} = b.data as {hit: number; second?: number} & Record<string, unknown>;
+      // The pile's photo and page are files of the run, put in when the take is put together.
       out.made[raw.kind] = {kind: raw.kind, endMs, hitMs: land(h), ...(second == null ? {} : {secondMs: Math.min(at(second), land(h) - 300)}), ...blanks} as Opening;
       out.picked.push(raw.kind);
       groups.add(OPENING_GROUP[raw.kind]);

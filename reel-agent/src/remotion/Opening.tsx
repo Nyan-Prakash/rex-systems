@@ -490,7 +490,7 @@ const Quiz: React.FC<Timed<'quiz'>> = ({o, f}) => {
   );
 };
 
-const VIEWS: {[K in Opening['kind']]: React.FC<Timed<K>>} = {number: NumberSlam, popup: PopUp, blackout: Blackout, versus: Versus, casefile: CaseFile, map: MapPin, countdown: Countdown, stack: Stack, quiz: Quiz};
+const VIEWS: {[K in Opening['kind']]: React.FC<Timed<K>>} = {number: NumberSlam, popup: PopUp, blackout: Blackout, versus: Versus, casefile: CaseFile, map: MapPin, countdown: Countdown, stack: Stack, quiz: Quiz, pile: () => null};
 
 /** Dust in the light above the desk: a little movement that never stops. */
 const Motes: React.FC = () => {

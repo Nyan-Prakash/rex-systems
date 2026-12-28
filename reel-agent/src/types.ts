@@ -47,6 +47,13 @@ export const sceneSchema = z.object({
   emphasisMs: z.array(z.number()),
   /** The spoken line this scene covers, for review. */
   line: z.string(),
+  /**
+   * Blueprint style only: which way the camera travels over the sheet to reach this scene, chosen for what the line
+   * means. 'right' is the next thing in the story, 'down' a fall, 'up' a rise. Without one it travels right.
+   */
+  move: z.enum(['right', 'down', 'up']).optional(),
+  /** Blueprint style only: a short figure set beside the line the camera follows into this scene, such as "−90%". */
+  link: z.string().optional(),
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
@@ -63,7 +70,7 @@ export type Brand = z.infer<typeof brandSchema>;
 /** The animated openings a take can start with. Times are milliseconds into the cut. */
 export const openingSchema = z.discriminatedUnion('kind', [
   // A number races up, then is smashed on the word.
-  z.object({kind: z.literal('number'), endMs: z.number(), hitMs: z.number(), label: z.string(), prefix: z.string().default(''), value: z.number(), suffix: z.string().default(''), unit: z.string().default(''), stamp: z.string().default('')}),
+  z.object({kind: z.literal('number'), endMs: z.number(), hitMs: z.number(), label: z.string(), prefix: z.string().default(''), value: z.number(), suffix: z.string().default(''), unit: z.string().default(''), stamp: z.string().default(''), after: z.object({value: z.number(), label: z.string().default(''), note: z.string().default('')}).optional()}),
   // A paper figure pops up on a little stage beside a sign, and what they said is slapped on.
   z.object({kind: z.literal('popup'), endMs: z.number(), hitMs: z.number(), signMs: z.number(), upMs: z.number(), sign: z.string(), tagline: z.string().default(''), quote: z.string(), caption: z.string().default('')}),
   // A typed note with the key words under a black bar, which is ripped off on the word.
@@ -78,6 +85,18 @@ export const openingSchema = z.discriminatedUnion('kind', [
   z.object({kind: z.literal('countdown'), endMs: z.number(), hitMs: z.number(), label: z.string(), from: z.number(), to: z.number(), unit: z.string().default(''), after: z.string().default('')}),
   // Blocks stack up while the story is set up, and topple on the word.
   z.object({kind: z.literal('stack'), endMs: z.number(), hitMs: z.number(), label: z.string(), top: z.string(), after: z.string()}),
+  // A photo of the story's subject lands on the sheet, the page that proves the line is thrown over its corner and
+  // marked, and on the word a figure is stamped over both. `photo` and `page` are files under the run's public folder.
+  z.object({
+    kind: z.literal('pile'),
+    endMs: z.number(),
+    hitMs: z.number(),
+    secondMs: z.number(),
+    value: z.string(),
+    line: z.string().default(''),
+    photo: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default('')}),
+    page: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default(''), marks: z.array(z.array(z.number()).length(4)).default([]), dark: z.boolean().optional()}).optional(),
+  }),
   // A question with three answers; on the word two are struck out.
   z.object({kind: z.literal('quiz'), endMs: z.number(), hitMs: z.number(), question: z.string(), options: z.array(z.string()).length(3), answer: z.number().int().min(0).max(2)}),
 ]);
@@ -102,8 +121,13 @@ export const reelPropsSchema = z.object({
   hook: z.object({text: z.string(), endMs: z.number()}).optional(),
   /** An animated opening, played above the speaker's head while the hook is said. It replaces the title and the first evidence until it ends. */
   opening: openingSchema.optional(),
-  /** 'cartoon' draws the timeline as a Lemo-Opuscar Mid-century Cartoon, the speaker in a badge. 'archive' shows real evidence on a dark desk. Default: motion graphics. */
-  style: z.enum(['graphics', 'cartoon', 'archive']).optional(),
+  /**
+   * 'cartoon' draws the timeline as a Lemo-Opuscar Mid-century Cartoon, the speaker in a badge. 'archive' shows real evidence on a dark desk.
+   * 'blueprint' lays the evidence out on one sheet of dark blue paper, and a camera travels over it. Default: motion graphics.
+   */
+  style: z.enum(['graphics', 'cartoon', 'archive', 'blueprint']).optional(),
+  /** Blueprint style only: the story in a few words, set large when the camera draws back at the end to show the whole sheet. */
+  closing: z.string().optional(),
   /** Name of an animation-led film in src/films. When set, it replaces the layout timeline. */
   film: z.string().optional(),
 });

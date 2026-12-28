@@ -2,6 +2,7 @@ import React from 'react';
 import {Composition} from 'remotion';
 import {defaults} from '../config';
 import {reelPropsSchema, type ReelProps} from '../types';
+import {BlueprintReel} from './Blueprint';
 import {FilmReel} from './FilmReel';
 import {HOOK_FRAMES, HookTwo, Hooks, HOOKS_TOTAL} from './Hooks';
 import {Ideas, IDEAS_TOTAL} from './Ideas';
@@ -10,7 +11,7 @@ import {ToonReel} from './ToonReel';
 
 const Main: React.FC<ReelProps> = (props) => 
   // A film whose take was cut out whole (before cutouts were per stretch) keeps its own reel.
-  props.film && !props.cutouts ? <FilmReel {...props} /> : props.film || props.style === 'cartoon' ? <ToonReel {...props} /> : <Reel {...props} />;
+  props.film && !props.cutouts ? <FilmReel {...props} /> : props.film || props.style === 'cartoon' ? <ToonReel {...props} /> : props.style === 'blueprint' ? <BlueprintReel {...props} /> : <Reel {...props} />;
 
 const preview: ReelProps = {
   video: 'cut.mp4',

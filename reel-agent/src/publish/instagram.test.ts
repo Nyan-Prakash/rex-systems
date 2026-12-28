@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {authorizeUrl, captionProblem, LIMITS, parseInsights} from './instagram.ts';
+import {authorizeUrl, captionProblem, coverMs, LIMITS, parseInsights} from './instagram.ts';
+
+test('the cover is taken just after an opening lands, and the first frame is kept when nothing moves', () => {
+  assert.equal(coverMs({durationMs: 51200, style: 'blueprint', opening: {hitMs: 5020, endMs: 6500}}), 5620);
+  assert.equal(coverMs({durationMs: 51200, style: 'blueprint', opening: {hitMs: 6100, endMs: 6500}}), 6200);
+  assert.equal(coverMs({durationMs: 51200, style: 'blueprint'}), 1000);
+  assert.equal(coverMs({durationMs: 51200, style: 'archive'}), undefined);
+  assert.equal(coverMs(null), undefined);
+});
 
 test('an ordinary caption is fine', () => {
   assert.equal(captionProblem('Three hooks that work. #reels #editing @someone'), null);

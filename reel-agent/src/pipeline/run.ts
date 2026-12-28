@@ -1,7 +1,8 @@
 import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {archiveBrand, defaults, type Settings} from '../config';
+import {plan as planSheet} from '../blueprint/plan';
+import {archiveBrand, blueprintBrand, defaults, type Settings} from '../config';
 import {cutoutClips, cutoutSpans, type CutoutClip} from '../cutouts';
 import {LAYOUTS, type Layout, type ReelProps, type Scene, type Word} from '../types';
 import {detectSilences, planCut, renderCut, type CutResult} from './cleancut';
@@ -9,13 +10,14 @@ import {direct} from './direct';
 import {directArchive} from './evidence';
 import {hookTitle} from './hook';
 import {OPENING_KINDS, writeOpenings, type OpeningKind} from './opening';
+import {OPENING_TEMPLATES} from '../openings';
 import {checkFilm, madeFile, madeName, register} from './filmcheck';
 import {matteClips} from './matte';
 import {stageFilm} from './stage';
 import {render} from './render';
 import {FILM_SFX} from '../films/sfx';
 import {mixSound, pickMusic} from './mix';
-import {cuesFromScenes, writeSfx, type SfxCue} from './sfx';
+import {cuesFromScenes, cuesFromSheet, writeSfx, type SfxCue} from './sfx';
 import {contactSheet} from './stills';
 import {transcribeWords} from './transcribe';
 import {log, probeDuration, run} from './util';
@@ -68,9 +70,10 @@ if (!input || !existsSync(input) || !STEPS.includes(values.from as Step) || !STE
   --keep-fillers          keep um / uh
   --layouts <a,b>         any of ${LAYOUTS.join(',')}
   --animation <amount>    low | medium | high            (default medium)
-  --style <s>             graphics | cartoon | archive   (default graphics; cartoon is Lemo-Opuscar Mid-century, archive shows real evidence)
-  --script <id>           the script this take was filmed from (scripts/<id>): the archive style screenshots its sources
-  --opening <kind>        archive style: how the first seconds move: auto (the template that fits the story best) | ${OPENING_KINDS.join(' | ')}
+  --style <s>             graphics | cartoon | archive | blueprint   (default graphics; cartoon is Lemo-Opuscar Mid-century, archive shows real evidence
+                          on a desk, blueprint lays it out on one sheet of blue paper that a camera travels over)
+  --script <id>           the script this take was filmed from (scripts/<id>): the archive and blueprint styles screenshot its sources
+  --opening <kind>        archive and blueprint styles: how the first seconds move: auto (the template that fits the story best) | ${OPENING_KINDS.join(' | ')}
   --evidence <folder>     images a --draft timeline's evidence inserts use, copied to the run as evidence/
   --matting-model <m>     modnet | ben2-base             (default modnet)
   --whisper-model <m>     e.g. base.en, small.en         (default small.en)
@@ -85,11 +88,17 @@ if (!input || !existsSync(input) || !STEPS.includes(values.from as Step) || !STE
   process.exit(1);
 }
 
+/** The blueprint style: the archive style's evidence, drawn its own way. The speaker is only ever cut out in front of the sheet, or out of shot. */
+const sheet = values.style === 'blueprint';
+const evidenced = values.style === 'archive' || sheet;
+/** The openings the blueprint style can draw: the ones made of type. The others are built from props, which that style has none of. */
+const SHEET_OPENINGS: OpeningKind[] = ['evidence', 'pile', 'number', 'versus', 'countdown', 'stack', 'quiz'];
+
 const settings: Settings = {
   ...defaults,
   cutTightness: (values.tightness as Settings['cutTightness']) ?? defaults.cutTightness,
   removeFillers: !values['keep-fillers'],
-  layoutsEnabled: values.layouts ? (values.layouts.split(',').filter((l) => LAYOUTS.includes(l as Layout)) as Layout[]) : defaults.layoutsEnabled,
+  layoutsEnabled: sheet ? ['cutout_over', 'full_animation'] : values.layouts ? (values.layouts.split(',').filter((l) => LAYOUTS.includes(l as Layout)) as Layout[]) : defaults.layoutsEnabled,
   animationAmount: (values.animation as Settings['animationAmount']) ?? defaults.animationAmount,
   mattingModel: (values['matting-model'] as Settings['mattingModel']) ?? defaults.mattingModel,
   whisperModel: values['whisper-model'] ?? defaults.whisperModel,
@@ -153,38 +162,57 @@ const scriptFile = values.script ? path.join(root, 'scripts', values.script.repl
 if (todo('direct', f('timeline.json'))) {
   const t = Date.now();
   // The archive style reads the script's sources and screenshots them; a draft already names its evidence.
-  const archive = values.style === 'archive' && !values.draft;
+  const archive = evidenced && !values.draft;
   const made = archive
     ? await directArchive(cut.words, {...settings, layoutsEnabled: settings.layoutsEnabled.filter((l) => l !== 'corner')}, durationMs, {
         useClaude: !values['no-claude'],
         scriptFile,
         publicDir: pub,
+        sheet,
       })
     : direct(cut.words, settings, durationMs, {
         useClaude: !values['no-claude'],
         draft: values.draft ? JSON.parse(readFileSync(values.draft, 'utf8')) : undefined,
       });
   const {scenes, words, by} = made;
-  writeJson('timeline.json', {directedBy: by, scenes, words});
+  const closing = 'closing' in made ? made.closing : values.draft ? (JSON.parse(readFileSync(values.draft, 'utf8')).closing as string | undefined) : undefined;
+  writeJson('timeline.json', {directedBy: by, scenes, words, closing, lead: 'lead' in made ? made.lead : undefined});
   log('direct', `${scenes.length} scenes by ${by}${'note' in made ? `, ${made.note}` : ''} in ${took(t)}`);
 }
-const {scenes, words: captionWords} = readJson<{scenes: Scene[]; words: Word[]}>('timeline.json');
+const {scenes, words: captionWords, closing, lead} = readJson<{scenes: Scene[]; words: Word[]; closing?: string; lead?: {src: string; aspect: number; credit: string}}>('timeline.json');
 for (const s of scenes) log('timeline', `${(s.startMs / 1000).toFixed(1).padStart(5)}s ${s.layout.padEnd(14)} ${s.insert.type.padEnd(8)} ${s.line.slice(0, 70)}`);
 stopAfter('direct');
 
 // 3b. The opening. Every kind keeps the speaker cut out until it ends, so versions of one take that differ
 // only in their opening share their cutouts.
-const wanted = values.style === 'archive' && (values.opening === 'auto' || OPENING_KINDS.includes(values.opening as OpeningKind)) ? (values.opening as OpeningKind | 'auto') : undefined;
-if (values.opening && !wanted) throw new Error(`--opening is auto or one of ${OPENING_KINDS.join(', ')}, and needs --style archive`);
-const openings = wanted ? writeOpenings(f('openings.json'), scriptFile, captionWords, values['opening-learned']) : undefined;
+const wanted = evidenced && (values.opening === 'auto' || OPENING_KINDS.includes(values.opening as OpeningKind)) ? (values.opening as OpeningKind | 'auto') : undefined;
+if (values.opening && !wanted) throw new Error(`--opening is auto or one of ${OPENING_KINDS.join(', ')}, and needs --style archive or blueprint`);
+const openings = wanted ? writeOpenings(f('openings.json'), scriptFile, captionWords, values['opening-learned'], sheet ? SHEET_OPENINGS.filter((k) => k !== 'evidence' && k !== 'quiz' && (k !== 'pile' || lead)) : OPENING_TEMPLATES.filter((k) => k !== 'pile'), sheet && lead ? 'pile' : undefined) : undefined;
 // "auto" is the opening that fits this story best, or the plain one when none does.
-const openingKind: OpeningKind | undefined = wanted === 'auto' ? openings!.picked[0] ?? 'evidence' : wanted;
+// A take with a photo of its subject opens on it: the photo and its proof, before any opening made of type alone.
+let openingKind: OpeningKind | undefined = wanted === 'auto' ? (sheet ? (lead && openings!.made.pile ? 'pile' : openings!.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile')) : openings!.picked[0]) ?? 'evidence' : wanted;
+if (openingKind === 'pile' && !lead) {
+  log('opening', 'no photo of the subject was found for this take, so it cannot open on one');
+  openingKind = sheet ? openings?.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile') ?? 'evidence' : 'evidence';
+}
+if (sheet && openingKind && !SHEET_OPENINGS.includes(openingKind)) {
+  log('opening', `the blueprint style has no "${openingKind}" opening, so this take opens on its evidence`);
+  openingKind = 'evidence';
+}
 if (openings) {
   for (const s of scenes) if (s.startMs < openings.endMs && s.layout !== 'cutout_over') s.layout = 'cutout_over';
   log('opening', `${openingKind}; chosen for this take: ${openings.picked.join(', ') || 'none fits'}`);
 }
-const opening = openingKind && openingKind !== 'evidence' ? openings!.made[openingKind] : undefined;
+let opening = openingKind && openingKind !== 'evidence' ? openings!.made[openingKind] : undefined;
+if (opening?.kind === 'pile' && lead) {
+  // The proof under the photo is what the take would have opened on: its first piece of evidence.
+  const first = scenes[0]?.insert;
+  opening = {...opening, photo: lead, page: first?.type === 'evidence' && first.treatment !== 'scroll' ? {src: first.src, aspect: first.aspect, credit: first.credit, marks: first.marks ?? [], dark: first.dark} : undefined};
+}
 if (openingKind && openingKind !== 'evidence' && !opening) throw new Error(`No "${openingKind}" opening was written for this take`);
+
+// The blueprint style ends on the whole sheet, with the speaker out of shot.
+if (sheet && closing && scenes.length > 1) scenes[scenes.length - 1].layout = 'full_animation';
 
 // 4. Stage: a cartoon gets a film of its own, written for this take and checked frame by frame.
 // Without one (no Claude, or a film that does not run) the cartoon is drawn from the timeline instead.
@@ -234,7 +262,7 @@ if (!rematte && existsSync(fgFile)) {
     cutouts = cutoutSpans(FILMS[settings.film].face.filter((c) => c.mode === 'cutout').map((c) => ({startMs: c.from * 1000, endMs: c.to * 1000})), settings.fps, totalFrames);
   } else {
     // In the archive style the speaker glides back to full frame after a cutout scene, so the cutout runs on a little.
-    const tail = values.style === 'archive' ? 500 : 0;
+    const tail = sheet ? 600 : values.style === 'archive' ? 500 : 0;
     cutouts = cutoutClips(scenes.map((s) => ({...s, endMs: s.endMs + tail})), settings.fps, totalFrames);
   }
   const r = await matteClips({input: cutFile, publicDir: pub, clips: cutouts, fps: settings.fps, model: settings.mattingModel, cacheDir, force: rematte});
@@ -254,14 +282,16 @@ const props: ReelProps = {
   height: settings.height,
   words: captionWords,
   scenes,
-  brand: values.style === 'archive' ? archiveBrand : settings.brand,
+  brand: sheet ? blueprintBrand : values.style === 'archive' ? archiveBrand : settings.brand,
   captions: settings.captions,
   punchIns: settings.punchIns,
   // The words the script wrote for the screen during the opening, if this take says one of its openings.
-  hook: values.style === 'archive' && !opening ? hookTitle(scriptFile, captionWords) : undefined,
+  // The blueprint style sets them under the whole sheet, which it opens on, so it takes them with an animated opening too.
+  hook: evidenced && (sheet || !opening) ? hookTitle(scriptFile, captionWords) : undefined,
   opening,
   film: settings.film,
-  style: values.style === 'cartoon' ? 'cartoon' : values.style === 'archive' ? 'archive' : undefined,
+  style: values.style === 'cartoon' ? 'cartoon' : values.style === 'archive' ? 'archive' : sheet ? 'blueprint' : undefined,
+  closing: sheet ? closing : undefined,
 };
 if (values.evidence) cpSync(path.resolve(values.evidence), path.join(pub, 'evidence'), {recursive: true, filter: (p) => !/\/raw(\/|$)/.test(p)});
 writeJson('props.json', props);
@@ -283,7 +313,13 @@ let cueCount = 0;
 if (values['no-sfx']) rmSync(f('sfx.json'), {force: true});
 else {
   // An animated opening has its own sounds: the scenes under it make none until it has gone.
-  const sceneCues = () => (opening ? [...cuesFromScenes(scenes).filter((c) => c.t * 1000 >= opening.endMs), {t: opening.hitMs / 1000, kind: 'thud' as const}, {t: opening.endMs / 1000, kind: 'whoosh' as const}] : cuesFromScenes(scenes));
+  // The blueprint style makes its sounds from where its camera is: air as it travels, a tick as type lands.
+  const sheetCues = () => {
+    const p = planSheet(props);
+    const lands = [...(opening ? [Math.round((opening.hitMs / 1000) * settings.fps)] : []), ...p.stops.filter((s, k) => k > 0 && s.card.type !== 'evidence').map((s) => s.at - 6), ...(p.map ? [p.map.at - 8] : [])];
+    return cuesFromSheet([...(p.peek ? [p.peek] : []), ...p.stops.slice(1), ...(p.map ? [p.map] : []), ...(p.home ? [p.home] : [])], lands, settings.fps);
+  };
+  const sceneCues = () => (sheet ? sheetCues() : opening ? [...cuesFromScenes(scenes).filter((c) => c.t * 1000 >= opening.endMs), {t: opening.hitMs / 1000, kind: 'thud' as const}, {t: opening.endMs / 1000, kind: 'whoosh' as const}] : cuesFromScenes(scenes));
   const cues: SfxCue[] = values.sfx ? JSON.parse(readFileSync(values.sfx, 'utf8')) : filmSfx ?? ((settings.film && FILM_SFX[settings.film]) || sceneCues());
   writeJson('sfx.json', cues);
   cueCount = writeSfx(f('sfx.wav'), cues, durationMs / 1000, values['synth-sfx'] ? undefined : path.join(root, 'assets', 'sfx'));

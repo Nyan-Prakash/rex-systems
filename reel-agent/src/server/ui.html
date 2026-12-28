@@ -119,14 +119,6 @@
   .chip:hover { color: var(--ink); background: var(--soft); }
 
   /* videos */
-  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-bottom: 1.75rem; }
-  .kpi { margin: 0; padding: .9rem 1rem 1rem; display: grid; gap: .2rem; }
-  .kpi .k { display: flex; align-items: center; gap: .55rem; color: var(--muted); }
-  .kpi .k svg { width: 16px; height: 16px; padding: 5px; box-sizing: content-box; border-radius: 7px; background: var(--soft); color: var(--ink2); }
-  .kpi .v { font: 600 2rem/1.15 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: .5rem; }
-  .kpi .v i { width: .5rem; height: .5rem; border-radius: 2px; background: var(--warn); }
-  .kpi .b { font-size: .93rem; color: var(--muted); min-height: 1.4em; }
-  .kpi.on, .kpi.on:hover { background: color-mix(in srgb, var(--accent) 6%, var(--card)); border-color: color-mix(in srgb, var(--accent) 22%, transparent); box-shadow: none; }
   .tabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r2); background: var(--soft); margin: 0 0 1.5rem; max-width: 100%; }
   .tabs a, .tabs button { padding: .35rem .85rem; border-radius: 6px; text-decoration: none; color: var(--muted); font-weight: 500; white-space: nowrap; }
   .tabs button { border: 0; background: none; cursor: pointer; display: inline-flex; align-items: center; gap: .4rem; font-size: inherit; }
@@ -155,7 +147,21 @@
   .video .prog b { margin: .3rem 0 0; } .video .prog .spinner { width: 1.4rem; height: 1.4rem; margin: 0; }
   .video .prog i { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--w); background: var(--accent); transition: width .6s; }
   @media (hover: hover) { .video .del { opacity: 0; transition: opacity .12s; } .video:hover .del, .video .del:focus-visible { opacity: 1; } }
-  .sechint { margin: -.5rem 0 .8rem; }
+  /* The board: one column per stage, a video moves left to right. */
+  .vboard { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(12.5rem, 1fr); gap: .75rem; align-items: start; overflow-x: auto; margin-bottom: 2rem; padding-bottom: .25rem; }
+  .vcol { display: flex; flex-direction: column; min-width: 0; max-height: calc(100dvh - 10rem); padding: .6rem; border-radius: var(--r); background: var(--soft); border: 1px dashed transparent; transition: opacity .12s; }
+  .vcol h2 { margin: .25rem .35rem .7rem; } .vcol h2 svg { width: 16px; height: 16px; color: var(--muted); }
+  .vcol h2 i { width: .5rem; height: .5rem; border-radius: 2px; background: var(--warn); margin-left: auto; }
+  .vcol .stack { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: .6rem; overflow-y: auto; padding: 2px; margin: -2px; overscroll-behavior: contain; }
+  .vcol .none { margin: 0; padding: 1.5rem .75rem; text-align: center; color: var(--muted); border: 1px dashed var(--line2); border-radius: var(--r2); }
+  .vboard.dragging .vcol:not(.can) { opacity: .45; }
+  .vcol.over { border-color: var(--accent); }
+  .vboard .video { flex: none; } .vboard .video > a { display: grid; grid-template-columns: 4.75rem minmax(0, 1fr); }
+  .vboard .video .meta { display: flex; flex-direction: column; gap: .1rem; padding: .6rem .7rem; } @media (hover: none) { .vboard .video .meta { padding-right: 2.1rem; } }
+  .vboard .video .meta .pill { align-self: flex-start; margin-top: auto; }
+  .vboard .video .del { right: .3rem; top: .3rem; width: 1.9rem; height: 1.9rem; }
+  .vboard .video .prog { padding: 0; } .vboard .video .prog .spinner { width: 1.2rem; height: 1.2rem; }
+  .vboard .video[draggable=true] { cursor: grab; } .vboard .video.drag { opacity: .4; }
   details.shelf { margin-bottom: 2rem; } details.shelf > summary { cursor: pointer; width: fit-content; display: flex; align-items: center; gap: .5rem; font-weight: 500; margin-bottom: .8rem; border-radius: 4px; list-style: none; }
   details.shelf > summary::-webkit-details-marker { display: none; }
   details.shelf > summary::after { content: ""; width: .4rem; height: .4rem; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-left: .2rem; }
@@ -230,6 +236,15 @@
   .ideas > * { margin: 0; }
   .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); gap: .6rem; }
   .rows > * { margin: 0; }
+  .board { display: grid; grid-template-columns: repeat(4, minmax(15rem, 1fr)); gap: .75rem; align-items: start; overflow-x: auto; padding-bottom: .5rem; }
+  .col { background: var(--soft); border-radius: var(--r); padding: .6rem; min-height: 9rem; display: grid; gap: .5rem; align-content: start; border: 1px dashed transparent; }
+  .col.over { border-color: var(--accent); }
+  .col > h2 { font-size: .95rem; margin: .15rem .35rem .2rem; display: flex; gap: .45rem; align-items: baseline; }
+  .col > .none { margin: .2rem .35rem; }
+  .kcard { margin: 0; padding: .7rem .5rem .35rem .85rem; cursor: grab; } .kcard.drag { opacity: .4; } .kcard:hover { border-color: var(--line2); }
+  .kcard > a { display: block; text-decoration: none; color: inherit; }
+  .kcard .foot { display: flex; align-items: center; margin-top: .2rem; } .kcard .foot select { margin-right: auto; width: auto; min-height: 2rem; padding: .2rem 1.9rem .2rem .6rem; font-size: .85rem; }
+  .kcard .star { width: 2.2rem; height: 2.2rem; }
   .ask { display: flex; align-items: center; gap: .6rem; margin-bottom: 1.5rem; max-width: 56rem; }
   .ask input { flex: 1; min-width: 0; }
   .eyebrow { margin: 0 0 .2rem; font-size: .86rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
@@ -245,6 +260,36 @@
   .idea dt { color: var(--muted); } .idea dd { margin: 0; }
   .idea .acts { margin-top: auto; }
   .idea.swapping { opacity: .5; pointer-events: none; }
+  /* ideas: the list, the chosen idea beside it, and ideas side by side */
+  .filters { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
+  .filters .sortby { margin-left: auto; display: flex; align-items: center; gap: .5rem; } .filters select { width: auto; min-height: 2.2rem; padding: .2rem 1.9rem .2rem .6rem; }
+  button.chip { font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
+  .chip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--page); } .chip[aria-pressed=true] .count { color: inherit; opacity: .7; }
+  .picker { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; align-items: start; margin-bottom: 1rem; }
+  .ilist { border: 1px solid var(--line); border-radius: var(--r); background: var(--card); box-shadow: var(--shadow); overflow: hidden; } .ilist.swapping { opacity: .5; pointer-events: none; }
+  .irow { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--line); padding: .7rem .9rem; cursor: pointer; }
+  .irow:first-child { border-top: 0; } .irow:hover { background: var(--soft); } .irow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .irow[aria-current=true] { background: var(--soft); box-shadow: inset 3px 0 0 var(--accent); }
+  .irow b { display: flex; justify-content: space-between; gap: .6rem; font-weight: 600; }
+  .fit { font-weight: 600; font-variant-numeric: tabular-nums; } .fit.good { color: var(--ok-ink); } .fit.weak { color: var(--warn-ink); }
+  .dossier { margin: 0; } .ilist > .dossier { border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; }
+  .dossier .story { display: block; color: var(--ink2); }
+  .dossier dl { grid-template-columns: 7rem 1fr; margin-bottom: 1rem; } .dossier ol, .cmp ol { margin: 0; padding-left: 1.2rem; }
+  .scores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin: .9rem 0 .4rem; }
+  .scores > div { background: var(--soft); border-radius: var(--r2); padding: .55rem .7rem; }
+  .scores span { font-size: .86rem; color: var(--muted); } .scores b { display: block; font-size: 1.35rem; font-weight: 600; line-height: 1.25; font-variant-numeric: tabular-nums; } .scores small { font-size: .8rem; font-weight: 400; color: var(--muted); }
+  .scores p { margin: .2rem 0 0; font-size: .86rem; line-height: 1.35; color: var(--ink2); }
+  .care { margin: 0 0 1rem; padding: .65rem .85rem; border-radius: var(--r2); background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn-ink); }
+  .whynot { border-top: 1px solid var(--line); padding-top: 1rem; }
+  .cmpbar { display: flex; justify-content: space-between; align-items: center; gap: .6rem 1rem; flex-wrap: wrap; background: var(--soft); border-radius: var(--r2); padding: .5rem .5rem .5rem .9rem; margin-bottom: 1rem; }
+  .cmp { overflow-x: auto; padding: .4rem; } .cmp table { border-collapse: collapse; width: 100%; min-width: 42rem; table-layout: fixed; }
+  .cmp th, .cmp td { text-align: left; vertical-align: top; padding: .55rem .8rem; border-top: 1px solid var(--line); } .cmp thead th, .cmp thead td { border-top: 0; font-size: 1.1rem; }
+  .cmp th[scope=row], .cmp thead td { width: 7rem; color: var(--muted); font-weight: 400; } .cmp .eyebrow { font-weight: 400; }
+  @media (min-width: 900px) {
+    .picker { grid-template-columns: minmax(17rem, 23rem) minmax(0, 1fr); }
+    .picker > .dossier { position: sticky; top: 1.25rem; max-height: calc(100vh - 2.5rem); overflow-y: auto; }
+  }
+  @media (max-width: 640px) { .scores { grid-template-columns: 1fr 1fr; } }
   .star { flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; border: 0; background: none; font-size: 1.3rem; line-height: 1; cursor: pointer; color: var(--muted); }
   .star.bin svg { width: 16px; height: 16px; display: block; margin: auto; } .star.bin:hover { color: var(--bad-ink); } .star:disabled { opacity: .35; cursor: not-allowed; }
   .star.on { color: var(--warn); } .star:hover { background: var(--soft); }
@@ -371,7 +416,7 @@
   }
   @media (max-width: 640px) {
     :root { font-size: 16px; }
-    .small, .pill, .back, .kpi .b, .facts dt, .tip::after { font-size: .85rem; }
+    .small, .pill, .back, .facts dt, .tip::after { font-size: .85rem; }
     h1 { font-size: 1.5rem; }
     main { padding-block: 1.25rem calc(6rem + env(safe-area-inset-bottom)); }
     header { background: var(--page); -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -382,8 +427,8 @@
     nav a svg { width: 20px; height: 20px; }
     nav a.on { background: none; box-shadow: none; color: var(--accent); }
     #toast { bottom: calc(5rem + env(safe-area-inset-bottom)); }
-    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    .kpi .v { font-size: 1.6rem; }
+    .vboard { grid-auto-columns: 84vw; scroll-snap-type: x mandatory; margin-inline: calc(-1 * clamp(1rem, 3vw, 2.5rem)); padding-inline: clamp(1rem, 3vw, 2.5rem); scroll-padding-inline: clamp(1rem, 3vw, 2.5rem); }
+    .vcol { scroll-snap-align: start; max-height: none; }
     .ask { flex-wrap: wrap; } .ask input { flex-basis: 100%; }
     .videos { grid-template-columns: repeat(2, 1fr); gap: .75rem; }
   }
@@ -462,7 +507,7 @@ function settingsForm(s, locked) {
   return `
     <div class="field"><span>Cut tightness</span>${seg('tightness', [['natural', 'Natural'], ['tight', 'Tight'], ['very-tight', 'Very tight']], locked)}</div>
     <div class="field"><span>Animation amount</span>${seg('animation', [['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], locked)}</div>
-    ${locked ? '' : '<input type="hidden" name="style" value="archive">'}
+    ${locked ? '' : `<div class="field"><span>Style</span><div class="seg" role="radiogroup">${[['archive', 'Archive'], ['blueprint', 'Blueprint']].map(([v, l]) => `<label><input type="radio" name="style" value="${v}" ${(s.style === 'blueprint' ? 'blueprint' : 'archive') === v ? 'checked' : ''}>${l}</label>`).join('')}</div></div>`}
     <div class="field"><span>Layouts</span><div class="seg" role="radiogroup">${[['cutout', 'Green screen + no cam'], ['mixed', 'Plus full screen + split']].map(([v, l]) => `<label><input type="radio" name="speaker" value="${v}" ${(s.speaker ?? 'mixed') === v ? 'checked' : ''} ${locked ? 'disabled' : ''}>${l}</label>`).join('')}</div></div>
     ${locked ? '<p class="muted small">This edit uses a hand-timed animation, so the cut and the animation amount are fixed.</p>' : ''}
     ${tog('removeFillers', 'Remove filler words', 'Cut "um" and "uh"', locked)}
@@ -497,7 +542,7 @@ const stepNow = (r) => {
   const pct = (r.log || []).map((l) => l.match(new RegExp(`^\\[${STEPS[i][0]}\\].*?(\\d+)%`))).filter(Boolean).pop();
   return {i, title: STEPS[i][1], pct: pct ? Number(pct[1]) : null};
 };
-async function listScreen(filter) {
+async function listScreen() {
   const [{runs, busy}, name] = await Promise.all([api('runs'), namer()]);
   const kind = (r) => statusOf(r)[0];
   const outside = runs.filter((r) => !r.job && !r.live), mine = runs.filter((r) => r.job || r.live);
@@ -505,34 +550,41 @@ async function listScreen(filter) {
   const review = mine.filter((r) => ['todo', 'failed'].includes(kind(r))), stopped = review.filter((r) => kind(r) === 'failed').length;
   const editing = mine.filter((r) => r.live), approved = mine.filter((r) => kind(r) === 'approved'), other = mine.filter((r) => kind(r) === '');
   const week = mine.filter((r) => r.job?.startedAt > Date.now() - 7 * 864e5).length;
-  const card = (r) => { const [cls, label] = statusOf(r), n = name(r), enc = encodeURIComponent(r.name), at = r.live && r.job ? stepNow(r) : null; return `
-    <div class="card video" ${r.hasFinal && !r.live ? `data-preview="/media/${enc}/final.mp4?v=${r.version}"` : ''}><a href="#/edit/${enc}">
-      <span class="thumb" ${r.hasFinal ? `style="background-image:url(/media/${enc}/thumb.jpg?v=${r.version})"` : ''}>${at ? `<span class="prog"><span class="spinner"></span><b>${at.title}</b><span class="small">Step ${at.i + 1} of ${STEPS.length}${at.pct != null ? ` · ${at.pct}%` : ''}</span><i style="--w:${Math.round(100 * (at.i + (at.pct ?? 0) / 100) / STEPS.length)}%"></i></span>` : ''}<span class="pill ${cls}">${label}</span>${r.cut && !at ? `<span class="len">${secs(r.cut.seconds)}</span>` : ''}</span>
+  // On the board a card is a row: a small thumbnail, then the title. Its column says its status, so only the exceptions get a chip.
+  // A finished video can be dragged between the last three columns.
+  const card = (r, col) => { const [cls, label] = statusOf(r), n = name(r), enc = encodeURIComponent(r.name), at = r.live && r.job ? stepNow(r) : null, drag = col && r.hasFinal && ['todo', 'approved', 'published'].includes(cls);
+    const bar = at ? `<i style="--w:${Math.round(100 * (at.i + (at.pct ?? 0) / 100) / STEPS.length)}%"></i>` : '', step = at ? `Step ${at.i + 1} of ${STEPS.length}${at.pct != null ? ` · ${at.pct}%` : ''}` : '';
+    const chip = `<span class="pill ${cls}">${label}</span>`, when = `<span class="muted small">${isPublished(r) ? `Published ${day(r.job.publishedAt)}` : r.job ? day(r.job.startedAt) : 'Made outside the app'}</span>`;
+    return `
+    <div class="card video" ${r.hasFinal && !r.live ? `data-preview="/media/${enc}/final.mp4?v=${r.version}"` : ''} ${drag ? `draggable="true" data-run="${esc(r.name)}" data-col="${col}"` : ''}><a href="#/edit/${enc}" draggable="false">
+      <span class="thumb" ${r.hasFinal ? `style="background-image:url(/media/${enc}/thumb.jpg?v=${r.version})"` : ''}>${col
+        ? (at ? `<span class="prog"><span class="spinner"></span>${bar}</span>` : r.live ? '<span class="prog"><span class="spinner"></span></span>' : '')
+        : (at ? `<span class="prog"><span class="spinner"></span><b>${at.title}</b><span class="small">${step}</span>${bar}</span>` : '') + chip}${r.cut && !at ? `<span class="len">${secs(r.cut.seconds)}</span>` : ''}</span>
       <span class="meta"><b>${esc(n.title)}</b>${n.sub ? `<span class="small">${esc(n.sub)}</span>` : ''}
-      <span class="muted small">${isPublished(r) ? `Published ${day(r.job.publishedAt)}` : r.job ? day(r.job.startedAt) : 'Made outside the app'}</span></span>
+      ${col && at ? `<span class="small">${at.title}</span><span class="muted small">${step}</span>` : when}${col && ['failed', ''].includes(cls) && !r.live ? chip : ''}</span>
     </a>${r.live ? '' : `<button class="del" data-delvideo="${esc(r.name)}" aria-label="Delete ${esc(n.title)}" title="Delete this video">${ICON.bin}</button>`}</div>`; };
-  const section = (title, list, hint) => list.length ? `<section><h2>${title}<span class="count">${list.length}</span></h2>${hint ? `<p class="muted small sechint">${hint}</p>` : ''}<div class="videos">${list.map(card).join('')}</div></section>` : '';
+  // "To review" is the column that needs the creator, so it is marked when it is not empty.
+  const column = (key, icon, title, list, none, flag) => `<section class="vcol" data-col="${key}" aria-label="${title}">
+    <h2>${icon}${title}<span class="count">${list.length}</span>${flag && list.length ? '<i title="Waiting for you"></i>' : ''}</h2>
+    <div class="stack">${list.length ? list.map((r) => card(r, key)).join('') : `<p class="none small">${none}</p>`}</div></section>`;
   let shelfOpen = false; try { shelfOpen = localStorage.getItem('rex.videos.outside') === '1'; } catch {}
-  const shelf = outside.length ? `<details class="shelf" ${shelfOpen ? 'open' : ''}><summary>Previews and experiments<span class="count">${outside.length}</span>${tip('Videos rendered outside the app, such as style previews. They can be watched and deleted, but not approved, posted or re-edited.')}</summary><div class="videos">${outside.map(card).join('')}</div></details>` : '';
-  // The four numbers are also the filters. "To review" is the one that needs the creator, so it is marked when it is not zero.
-  const kpi = (key, icon, label, n, base, flag) => `<a class="card kpi ${filter === key ? 'on' : ''}" href="#/${filter === key ? '' : key}" ${filter === key ? 'aria-current="true"' : ''}>
-    <span class="k">${icon}${label}</span><span class="v">${n}${flag && n ? '<i title="Waiting for you"></i>' : ''}</span><span class="b">${base}</span></a>`;
-  const none = {review: 'Nothing to review', editing: 'Nothing is being edited', published: 'Nothing published yet', drafts: 'No drafts'}[filter];
-  const shown = {review, editing, published, drafts: mine.filter((r) => !isPublished(r))}[filter];
+  const shelf = outside.length ? `<details class="shelf" ${shelfOpen ? 'open' : ''}><summary>Previews and experiments<span class="count">${outside.length}</span>${tip('Videos rendered outside the app, such as style previews. They can be watched and deleted, but not approved, posted or re-edited.')}</summary><div class="videos">${outside.map((r) => card(r)).join('')}</div></details>` : '';
+  // A refresh keeps each column where it was scrolled to.
+  const old = $('.vboard', app), at = old && {x: old.scrollLeft, y: Object.fromEntries([...old.querySelectorAll('.vcol')].map((c) => [c.dataset.col, $('.stack', c).scrollTop]))};
   app.innerHTML = `
-    <div class="head"><h1>Videos${tip('Every video made here. Open one to watch it, approve it, post it to Instagram or YouTube, or ask for changes.')}</h1>
+    <div class="head"><h1>Videos${tip('Every video made here, by stage. Open one to watch it, approve it, post it to Instagram or YouTube, or ask for changes. Drag a finished video to another column to change its stage.')}<span class="count small">${mine.length}${week ? ` · ${week} this week` : ''}${stopped ? ` · <span class="bad">${stopped} stopped</span>` : ''}</span></h1>
     ${runs.length ? '<a class="btn primary" href="#/record">Upload a take</a>' : ''}</div>
     <div id="err"></div>
     ${runs.length ? `
-    <div class="kpis">
-      ${kpi('', ICON.video, 'Videos', mine.length, week ? `${week} this week` : '')}
-      ${kpi('review', ICON.eye, 'To review', review.length, stopped ? `<span class="bad">▲ ${stopped} stopped</span>` : review.length ? 'Waiting for you' : 'All caught up', true)}
-      ${kpi('editing', ICON.scissors, 'Editing', editing.length, '')}
-      ${kpi('published', ICON.send, 'Published', published.length, published.length ? `last ${day(published[0].job.publishedAt)}` : '')}
-    </div>
-    ${shown ? (shown.length ? `<div class="videos">${shown.map(card).join('')}</div>` : `<div class="card empty">${ICON.video}<h2>${none}</h2><a class="btn" href="#/">All videos</a></div>`)
-      : section('To review', review, 'Watch each one, then approve it or ask for changes.') + section('Editing', editing) + section('Ready to post', approved, 'Approved. Open one to post it to Instagram.') + section('No edit', other) + section('Published', published) + shelf}` : `<div class="card empty">${ICON.video}<h2>No videos yet</h2><p class="muted">Upload a raw take and the edit is made for you: cut, captions, animation and sound.</p><a class="btn primary" href="#/record">Upload a take</a></div>`}
+    <div class="vboard">
+      ${column('editing', ICON.scissors, 'Editing', [...editing, ...other], 'Nothing is being edited')}
+      ${column('review', ICON.eye, 'To review', review, 'Nothing to review', true)}
+      ${column('ready', ICON.check, 'Ready to post', approved, 'Approved videos wait here until they are posted')}
+      ${column('published', ICON.send, 'Published', published, 'Nothing published yet')}
+    </div>${shelf}` : `<div class="card empty">${ICON.video}<h2>No videos yet</h2><p class="muted">Upload a raw take and the edit is made for you: cut, captions, animation and sound.</p><a class="btn primary" href="#/record">Upload a take</a></div>`}
 `;
+  const board = $('.vboard', app);
+  if (board && at) { board.scrollLeft = at.x; board.querySelectorAll('.vcol').forEach((c) => ($('.stack', c).scrollTop = at.y[c.dataset.col] ?? 0)); }
   app.querySelectorAll('[data-delvideo]').forEach((b) => (b.onclick = async () => {
     try { if (await deleteVideo(b.dataset.delvideo)) route(); } catch (x) { flash(x); }
   }));
@@ -544,8 +596,33 @@ async function listScreen(filter) {
     c.onmouseenter = () => { t = setTimeout(() => { const v = document.createElement('video'); v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true; v.src = c.dataset.preview; $('.thumb', c).prepend(v); }, 350); };
     c.onmouseleave = () => { clearTimeout(t); $('video', c)?.remove(); };
   });
-  // While an edit runs the list refreshes itself, but not in the middle of a preview.
-  const again = () => { timer = setTimeout(() => ($('.video video', app) ? again() : route()), 3000); };
+  // Dragging a card to another column changes its stage. Nothing can be dragged into Editing, and dropping on Published only sets the label.
+  let dragged = null;
+  const can = (to) => dragged && to !== 'editing' && to !== dragged.dataset.col;
+  const cols = board ? [...board.querySelectorAll('.vcol')] : [];
+  app.querySelectorAll('.video[draggable=true]').forEach((c) => {
+    c.ondragstart = (e) => { dragged = c; c.onmouseleave?.(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.dataset.run);
+      setTimeout(() => { c.classList.add('drag'); board.classList.add('dragging'); cols.forEach((k) => k.classList.toggle('can', can(k.dataset.col))); }); };
+    c.ondragend = () => { dragged = null; c.classList.remove('drag'); board.classList.remove('dragging'); cols.forEach((k) => k.classList.remove('can', 'over')); };
+  });
+  cols.forEach((k) => {
+    k.ondragover = (e) => { if (!can(k.dataset.col)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; k.classList.add('over'); };
+    k.ondragleave = (e) => { if (!k.contains(e.relatedTarget)) k.classList.remove('over'); };
+    k.ondrop = async (e) => {
+      if (!can(k.dataset.col)) return;
+      e.preventDefault();
+      const run = encodeURIComponent(dragged.dataset.run), from = dragged.dataset.col, to = k.dataset.col, set = (what, body) => api(`runs/${run}/${what}`, {method: 'POST', body});
+      dragged = null;
+      try {
+        if (from === 'published') await set('publish', {published: false});
+        if (to === 'published') await set('publish', {published: true}); else await set('approve', {approved: to === 'ready'});
+        toast(to === 'published' ? 'Marked as published. Nothing was posted.' : to === 'ready' ? 'Approved' : 'Moved back to review');
+      } catch (x) { flash(x); }
+      route(true);
+    };
+  });
+  // While an edit runs the board refreshes itself, but not in the middle of a preview or a drag.
+  const again = () => { timer = setTimeout(() => ($('.video video', app) || dragged ? again() : route()), 3000); };
   if (busy) again();
 }
 async function deleteVideo(name) {
@@ -556,7 +633,7 @@ async function deleteVideo(name) {
 }
 
 /* ---------- Record: upload a take ---------- */
-let testKind = 'opening';
+let testKind = 'none';
 async function recordScreen() {
   if (!defaults) defaults = (await api('runs')).defaults;
   const ready = (await api('autopilot')).scripts, picked = $('#script')?.value ?? ready[0]?.id ?? '';
@@ -575,6 +652,7 @@ async function recordScreen() {
         <div class="field" style="margin-top:1rem"><span>Which script is this a take of?</span><select id="script">${ready.map((r) => `<option value="${esc(r.id)}" ${r.id === picked ? 'selected' : ''}>${esc(r.title)}</option>`).join('')}<option value="" ${picked ? '' : 'selected'}>None, just edit this take</option></select>
           <span class="muted small" id="scriptHint" style="font-weight:400"></span></div>
         <div class="field" id="testField"><span>What should the versions test?</span><div class="seg" role="radiogroup">
+          <label><input type="radio" name="testKind" value="none" ${testKind === 'none' ? 'checked' : ''}>Nothing, one video</label>
           <label><input type="radio" name="testKind" value="opening" ${testKind === 'opening' ? 'checked' : ''}>The opening animation</label>
           <label><input type="radio" name="testKind" value="hook" ${testKind === 'hook' ? 'checked' : ''}>The opening line</label></div></div>
         <div class="field" id="nameField"><span>Name of this edit</span><input type="text" name="name" id="name" maxlength="40" value="${esc(upload?.name ?? '')}" placeholder="for example monday-hook"></div>
@@ -586,7 +664,7 @@ async function recordScreen() {
     </form>`;
   const drop = $('#drop'), file = $('#file'), err = $('#err');
   const scriptChanged = () => { const on = !!$('#script').value; $('#nameField').hidden = on; $('#name').required = !on; $('#testField').hidden = !on;
-    $('#scriptHint').textContent = on ? (testKind === 'opening' ? 'The first opening line you say is edited in the archive style. The app picks the three opening animations that fit this story best, out of eight, and makes a version with each. They become a test you can post from the Tests page.' : 'The take is cut into one version per opening. Each is edited, and they are tested against each other, with nothing more for you to do. Skip an opening or say one of your own and the video is still made.') : ready.length ? '' : 'Scripts appear here once their three openings are written.'; };
+    $('#scriptHint').textContent = on ? (testKind === 'none' ? 'One video is made, in the style you choose below, from the first opening line you say and with the opening animation that fits this story best. No test is set up.' : testKind === 'opening' ? 'The first opening line you say is edited in the style you choose below. The app picks the opening animations that fit this story best, up to three, and makes a version with each. They become a test you can post from the Tests page.' : 'The take is cut into one version per opening. Each is edited, and they are tested against each other, with nothing more for you to do. Skip an opening or say one of your own and the video is still made.') : ready.length ? '' : 'Scripts appear here once their three openings are written.'; };
   $('#script').onchange = scriptChanged; scriptChanged();
   app.querySelectorAll('[name=testKind]').forEach((r) => (r.onchange = () => { testKind = r.value; scriptChanged(); }));
   const send = (f) => {
@@ -629,7 +707,27 @@ async function editScreen(name) {
   const can = r.hasFinal && r.job;
   const [ig, yt] = can ? await Promise.all([api('instagram').catch((x) => ({error: x.message})), api('youtube').catch((x) => ({error: x.message}))]) : [null, null];
   reviewView(r, ig, title(r), queue, yt);
-  if (r.posting || r.postingYoutube) timer = setTimeout(route, 3000);
+  if (r.posting || r.postingYoutube || r.writingCopy) timer = setTimeout(route, 3000);
+}
+
+/* ---------- the words posted with the video ---------- */
+function copyCard(r) {
+  if (!r.canWriteCopy) return '';
+  const c = r.copy, row = (k, v) => `<div style="margin:.55rem 0 0"><span class="muted small">${k}</span><br><span style="white-space:pre-wrap">${v ? esc(v) : '<span class="muted">None written</span>'}</span></div>`;
+  return `<div class="card" id="copy"><h2>Title, description and comment</h2>
+    ${r.writingCopy ? '<p class="muted small" style="margin:0"><span class="spinner"></span> Writing them from the script\'s verified facts…</p>'
+      : c ? row('Title', c.title) + row('Description', c.description) + row('First comment', c.comment) + `<p class="muted small" style="margin:.8rem 0 .6rem">Written from the script's verified facts. They fill in the forms below, where you can change them. On YouTube the comment is yours to paste.</p><button class="btn" id="writeCopy">Write them again</button>`
+      : '<p class="muted small">Written from the script\'s verified facts, and filled in below.</p><button class="btn" id="writeCopy">Write them</button>'}
+  </div>`;
+}
+function copyEvents(r) {
+  const b = $('#writeCopy');
+  if (!b) return;
+  b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Writing…';
+    try { await api(`runs/${encodeURIComponent(r.name)}/copy`, {method: 'POST', body: {}}); route(); }
+    catch (x) { b.disabled = false; b.textContent = 'Try again'; $('#err').innerHTML = `<div class="err">${esc(x.message)}</div>`; }
+  };
 }
 
 /* ---------- posting to Instagram ---------- */
@@ -644,14 +742,16 @@ function instagramCard(r, ig) {
     <p class="muted small" style="margin:.6rem 0 0">This takes a minute or two. You can leave this page.</p>`);
   const current = post?.status === 'published' && post.version === r.version;
   const posted = post?.status === 'published' ? `<p>${current ? 'Posted' : 'An earlier version was posted'}${post.trial ? ' as a trial reel' : ''} ${when(post.finishedAt)}${post.username ? ` as @${esc(post.username)}` : ''}.${post.permalink ? ` <a href="${esc(post.permalink)}" target="_blank" rel="noopener">View on Instagram</a>` : ''}</p>` : '';
-  if (current) return wrap(posted + (post.caption ? `<p class="muted small" style="white-space:pre-wrap;margin:0">${esc(post.caption)}</p>` : ''));
+  const said = post?.commentError ? `<div class="err"><b>The reel is up, but your comment did not post.</b>\n${esc(post.commentError)}\nPost it by hand in the Instagram app. If Instagram says the app has no permission, the token needs leave to manage comments.</div>` : '';
+  if (current) return wrap(posted + said + (post.caption ? `<p class="muted small" style="white-space:pre-wrap;margin:0">${esc(post.caption)}</p>` : '') + (post.comment ? `<p class="muted small" style="white-space:pre-wrap;margin:.6rem 0 0"><b>Your comment</b><br>${esc(post.comment)}</p>` : ''));
   const failed = post?.status === 'failed' ? `<div class="err"><b>The last post did not go through.</b>\n${esc(post.error || '')}</div>` : '';
   if (!ig || ig.error) return wrap(posted + failed + `<div class="err"><b>Instagram did not accept the connection.</b>\n${esc(ig?.error || 'Could not check it.')}</div><p class="muted small" style="margin:0">If the token has expired, generate a new one in the Meta App Dashboard, put it in <code>.env</code> and restart the app.</p>`);
   if (!ig.connected) return wrap(posted + failed + (ig.canConnect
     ? `<p class="muted small">Connect a Business or Creator account to post this video as a Reel.</p><a class="btn primary wide" href="/auth/instagram?back=${enc}">Connect Instagram</a>`
     : `<p class="muted small" style="margin:0">To post from here, generate a token for your account in the Meta App Dashboard, add it to <code>.env</code> as <code>INSTAGRAM_ACCESS_TOKEN</code> and restart the app. The README has the steps.</p>`));
   return wrap(posted + failed + `<form id="igForm">
-    <div class="field"><span>Caption</span><textarea name="caption" id="igCaption" rows="4" maxlength="${ig.limits.captionChars}" placeholder="Caption and hashtags">${esc(post?.caption ?? '')}</textarea><span class="muted small" id="igCount" style="font-weight:400"></span></div>
+    <div class="field"><span>Caption</span><textarea name="caption" id="igCaption" rows="4" maxlength="${ig.limits.captionChars}" placeholder="Caption and hashtags">${esc(post?.caption ?? r.copy?.description ?? '')}</textarea><span class="muted small" id="igCount" style="font-weight:400"></span></div>
+    <div class="field"><span>First comment</span><textarea name="comment" rows="2" maxlength="${ig.limits.commentChars}" placeholder="Posted under the reel as you, once it is up. Leave empty for none.">${esc(post?.comment ?? r.copy?.comment ?? '')}</textarea></div>
     <label class="toggle"><span><b>Also show in the main feed</b><br><span class="muted small">Not only in the Reels tab</span></span><input type="checkbox" name="shareToFeed" checked></label>
     <button class="btn primary wide" style="margin-top:.6rem">${post?.status === 'published' ? 'Post this version' : 'Post'} to @${esc(ig.username)}</button>
     <p class="muted small" style="margin:.6rem 0 0">The Reel is public as soon as it is posted.${ig.fromEnv ? '' : ` <a href="#" id="igOff">Disconnect @${esc(ig.username)}</a>`}</p>
@@ -665,7 +765,7 @@ function instagramEvents(r, ig) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!confirm(`Post "${r.name}" to @${ig.username} now? It will be public straight away.`)) return;
-    try { await api(`runs/${enc}/instagram`, {method: 'POST', body: {caption: box.value, shareToFeed: form.elements.shareToFeed.checked}}); route(); }
+    try { await api(`runs/${enc}/instagram`, {method: 'POST', body: {caption: box.value, comment: form.elements.comment.value, shareToFeed: form.elements.shareToFeed.checked}}); route(); }
     catch (x) { err.innerHTML = `<div class="err">${esc(x.message)}</div>`; err.scrollIntoView({block: 'center'}); }
   };
   if ($('#igOff')) $('#igOff').onclick = async (e) => {
@@ -696,8 +796,8 @@ function youtubeCard(r, yt, n) {
     : `<p class="muted small" style="margin:0">To post from here, create a Google Cloud project, add its client ID and secret to <code>.env</code> as <code>YOUTUBE_CLIENT_ID</code> and <code>YOUTUBE_CLIENT_SECRET</code>, and restart the app. The README has the steps.</p>`));
   const privacy = post?.privacy ?? 'public';
   return wrap(posted + failed + `<form id="ytForm">
-    <div class="field"><span>Title</span><input type="text" name="title" id="ytTitle" maxlength="${yt.limits.titleChars}" value="${esc(post?.title ?? n.title)}"><span class="muted small" id="ytCount" style="font-weight:400"></span></div>
-    <div class="field"><span>Description</span><textarea name="description" rows="4" placeholder="Description and hashtags">${esc(post?.description ?? r.job.instagram?.caption ?? '')}</textarea></div>
+    <div class="field"><span>Title</span><input type="text" name="title" id="ytTitle" maxlength="${yt.limits.titleChars}" value="${esc(post?.title ?? r.copy?.title ?? n.title)}"><span class="muted small" id="ytCount" style="font-weight:400"></span></div>
+    <div class="field"><span>Description</span><textarea name="description" rows="4" placeholder="Description and hashtags">${esc(post?.description ?? r.copy?.description ?? r.job.instagram?.caption ?? '')}</textarea></div>
     <div class="field"><span>Who can see it</span><select name="privacy">${Object.entries(YT_PRIVACY).map(([k, [label, what]]) => `<option value="${k}" ${k === privacy ? 'selected' : ''}>${label}: ${what.toLowerCase()}</option>`).join('')}</select></div>
     <button class="btn primary wide" style="margin-top:.6rem">${post?.status === 'published' ? 'Upload this version' : 'Upload'} to ${esc(yt.channel)}</button>
     <p class="muted small" style="margin:.6rem 0 0">A public video can be watched as soon as YouTube has processed it. <a href="#" id="ytOff">Disconnect ${esc(yt.channel)}</a></p>
@@ -723,8 +823,34 @@ function youtubeEvents(r, yt) {
   };
 }
 
+// What a running edit is making, in words: the take, the look and every setting it was started with.
+const STYLE_NOTES = {archive: ['Archive', 'a dark desk with paper prints of the sources'], blueprint: ['Blueprint', 'a dark blue sheet with poster type, a travelling camera, and the photo opening'], cartoon: ['Cartoon', 'drawn animation'], graphics: ['Graphics', 'animated graphics']};
+const LEVELS = {sfxLevel: {12: 'quiet', 8: 'normal', 4: 'loud'}, musicLevel: {20: 'quiet', 14: 'normal', 9: 'loud'}};
+function makingOf(job, n) {
+  const s = {music: true, musicLevel: 14, style: 'graphics', ...job.settings}, [style, look] = STYLE_NOTES[s.style] ?? [pretty(String(s.style)), ''];
+  const onOff = (v) => (v ? 'On' : 'Off'), level = (k) => LEVELS[k][s[k]] ?? `level ${s[k]}`;
+  const from = STEPS.find(([k]) => k === job.from);
+  const line = `${job.script ? `A take of the script <b>${esc(n.title)}</b>` : 'A take with no script'}, edited in the <b>${esc(style)}</b> style${look ? ` (${esc(look)})` : ''}.${s.film ? ` It follows the hand-timed film "${esc(s.film)}".` : ''}`;
+  const facts = [
+    ['Style', style],
+    ['Speaker', s.speaker === 'cutout' ? 'Cut out, over the animation' : s.speaker ? pretty(String(s.speaker)) : 'As filmed'],
+    ['Opening', !job.opening ? 'None' : job.opening === 'auto' ? 'Picked by the app' : pretty(job.opening)],
+    ['Script', job.script ? n.title : 'None'],
+    n.sub && ['Version', n.sub],
+    ['Cut', pretty(String(s.tightness ?? 'natural'))],
+    ['Fillers', s.removeFillers ? 'Removed' : 'Kept'],
+    ['Animation', pretty(String(s.animation ?? 'medium'))],
+    ['Captions', onOff(s.captions)],
+    ['Punch-ins', onOff(s.punchIns)],
+    ['Sound effects', s.sfx ? `On, ${level('sfxLevel')}` : 'Off'],
+    ['Music', s.music ? `On, ${level('musicLevel')}` : 'Off'],
+    ['Started from', from && from[0] !== STEPS[0][0] ? from[1] : 'The beginning'],
+  ].filter(Boolean);
+  return {line, facts};
+}
+
 function progressView(r, n) {
-  const job = r.job, fromIdx = STEPS.findIndex(([k]) => k === job.from);
+  const job = r.job, fromIdx = STEPS.findIndex(([k]) => k === job.from), making = makingOf(job, n);
   let seenNow = false;
   const rows = STEPS.map(([key, title, what], i) => {
     const done = job.steps[key];
@@ -743,6 +869,9 @@ function progressView(r, n) {
     <p class="back"><a href="#/">← All videos</a></p>
     <h1>${esc(n.title)} <span class="pill running">Editing</span></h1>
     <p class="muted">${n.sub ? `${esc(n.sub)} · ` : ''}Running for ${secs((Date.now() - job.startedAt) / 1000)}. You can leave this page.</p>
+    <div class="card"><h2>What is being made</h2>
+      <p style="margin:0 0 .7rem">${making.line}</p>
+      <dl class="facts tight">${making.facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl></div>
     <div class="card"><ol class="steps">${rows}</ol></div>
     <details class="card"><summary><b>Details</b></summary><pre class="log">${esc(r.log.join('\n')) || 'Nothing printed yet.'}</pre></details>
     <button class="btn" id="stop">Stop this edit</button>`;
@@ -779,7 +908,7 @@ function reviewView(r, ig, n, queue, yt) {
             <a class="btn" href="/media/${enc}/final.mp4" download="${esc(r.name)}.mp4">Download</a>
           </div>
         </div>` : ''}
-        ${job && r.hasFinal ? instagramCard(r, ig) + youtubeCard(r, yt, n) + (pub ? '' : '<p class="muted small" style="margin:-.4rem 0 1rem">Posted it some other way? <button class="linkbtn" id="publish">Mark as published</button></p>') : ''}
+        ${job && r.hasFinal ? copyCard(r) + instagramCard(r, ig) + youtubeCard(r, yt, n) + (pub ? '' : '<p class="muted small" style="margin:-.4rem 0 1rem">Posted it some other way? <button class="linkbtn" id="publish">Mark as published</button></p>') : ''}
         ${job ? `<details class="card" id="changesBox" ${open ? 'open' : ''}><summary><span><b>Ask for changes</b><span class="muted small">Cut, animation, captions and sound</span></span></summary>
         <form id="changes">
           ${settingsForm(s, locked)}
@@ -801,7 +930,7 @@ function reviewView(r, ig, n, queue, yt) {
   if ($('#askChanges')) $('#askChanges').onclick = () => { changes.open = true; changes.scrollIntoView({behavior: 'smooth', block: 'start'}); };
   const err = $('#err');
   $('#delvideo').onclick = async () => { try { if (await deleteVideo(r.name)) location.hash = '#/'; } catch (x) { flash(x); } };
-  if (job && r.hasFinal) { instagramEvents(r, ig); youtubeEvents(r, yt); }
+  if (job && r.hasFinal) { copyEvents(r); instagramEvents(r, ig); youtubeEvents(r, yt); }
   if ($('#approve')) $('#approve').onclick = async () => {
     try { await api(`runs/${enc}/approve`, {method: 'POST', body: {approved: !ok}}); toast(ok ? 'Approval undone' : 'Approved'); route(); } catch (x) { flash(x); }
   };
@@ -825,6 +954,24 @@ const starBtn = (s) => `<button class="star ${s.starred ? 'on' : ''}" data-star=
 const scriptRow = (s) => `<div class="card scriptrow"><a href="#/script/${encodeURIComponent(s.id)}"><b>${esc(s.title)}</b>
   <span class="pill ${s.live ? 'running' : s.status === 'ready' ? 'done' : 'failed'}" style="margin-left:.4rem">${s.live ? 'Writing' : s.status === 'ready' ? 'Ready' : 'Stopped'}</span><br>
   <span class="muted small">${esc(s.where)} · about ${s.seconds} s · ${day(s.createdAt)}</span></a>${starBtn(s)}<button class="star bin" data-del="${esc(s.id)}" data-title="${esc(s.title)}" aria-label="Delete ${esc(s.title)}" title="Delete this script" ${s.live ? 'disabled' : ''}>${ICON.bin}</button></div>`;
+const STAGES = [['draft', 'Draft'], ['ready', 'Ready'], ['filmed', 'Filmed'], ['done', 'Done']];
+const boardCard = (s) => `<div class="card kcard" draggable="true" data-card="${esc(s.id)}"><a href="#/script/${encodeURIComponent(s.id)}" draggable="false"><b>${esc(s.title)}</b>
+  ${s.live || s.status !== 'ready' ? `<span class="pill ${s.live ? 'running' : 'failed'}" style="margin-left:.3rem">${s.live ? 'Writing' : 'Stopped'}</span>` : ''}<br>
+  <span class="muted small">${esc(s.where)} · about ${s.seconds} s · ${day(s.createdAt)}</span></a>
+  <div class="foot"><select data-move="${esc(s.id)}" aria-label="Column for ${esc(s.title)}">${STAGES.map(([k, l]) => `<option value="${k}" ${k === s.stage ? 'selected' : ''}>${l}</option>`).join('')}</select>${starBtn(s)}<button class="star bin" data-del="${esc(s.id)}" data-title="${esc(s.title)}" aria-label="Delete ${esc(s.title)}" title="Delete this script" ${s.live ? 'disabled' : ''}>${ICON.bin}</button></div></div>`;
+const wireBoard = () => {
+  const move = async (id, stage) => { try { await api(`scripts/${encodeURIComponent(id)}/stage`, {method: 'POST', body: {stage}}); route(); } catch (x) { flash(x); } };
+  app.querySelectorAll('[data-move]').forEach((el) => (el.onchange = () => move(el.dataset.move, el.value)));
+  app.querySelectorAll('[data-card]').forEach((c) => {
+    c.ondragstart = (e) => { e.dataTransfer.setData('text/plain', c.dataset.card); e.dataTransfer.effectAllowed = 'move'; c.classList.add('drag'); clearTimeout(timer); };
+    c.ondragend = () => c.classList.remove('drag');
+  });
+  app.querySelectorAll('[data-col]').forEach((col) => {
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
+    col.ondragleave = (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); };
+    col.ondrop = (e) => { e.preventDefault(); col.classList.remove('over'); const id = e.dataTransfer.getData('text/plain'), c = id && app.querySelector(`[data-card="${CSS.escape(id)}"]`); if (c && c.parentElement !== col) move(id, col.dataset.col); };
+  });
+};
 const deleteScript = async (id, title) => {
   if (!confirm(`Delete the script "${title}"? It comes off this list. Its folder is moved to scripts/.trash on this computer, so it can be put back by hand.`)) return false;
   await api('scripts/' + encodeURIComponent(id), {method: 'DELETE'});
@@ -878,42 +1025,172 @@ async function starredScreen() {
 async function scriptsScreen() {
   const d = await api('ideas');
   app.innerHTML = `
-    <div class="head"><h1>Scripts${tip('Every script written from an idea. Open one to edit it, check its facts or read it from the teleprompter.')}</h1>
+    <div class="head"><h1>Scripts${tip('Every script written from an idea. Drag one to the column it has reached, or use the menu on its card. Open one to edit it, check its facts or read it from the teleprompter.')}</h1>
     <div class="row"><span class="muted small">${d.scripts.length} written</span><a class="chip" href="#/starred">★ Starred<span class="count">${d.saved.length + d.scripts.filter((s) => s.starred).length}</span></a></div></div>
     <div id="err"></div>
-    ${d.scripts.length ? `<div class="rows">${d.scripts.map(scriptRow).join('')}</div>`
+    ${d.scripts.length ? `<div class="board">${STAGES.map(([k, l]) => { const xs = d.scripts.filter((s) => s.stage === k); return `<section class="col" data-col="${k}"><h2>${l}<span class="count">${xs.length}</span></h2>${xs.map(boardCard).join('') || '<p class="muted small none">Drag a script here.</p>'}</section>`; }).join('')}</div>`
       : `<div class="card empty"><h2>No scripts yet</h2><p class="muted">A script is written when you pick an idea.</p><a class="btn primary" href="#/ideas">See the ideas</a></div>`}`;
-  wireStars();
+  wireStars(); wireBoard();
   if (d.scripts.some((s) => s.live)) timer = setTimeout(route, 4000);
 }
+/* ---------- Ideas: a list to scan on the left, everything about the chosen idea on the right ---------- */
+const SCORE_NAMES = [['hook', 'Hook', 'How hard the one detail stops a scroll'], ['share', 'Shareable', 'How likely someone sends it to a friend'], ['footage', 'Footage', 'How much real pictures and film exist'], ['fresh', 'Fresh', 'How little it has been told on short video']];
+const REASONS = ['Heard it before', 'Not enough story', 'Too dark', 'Not my niche', 'Nothing to show'];
+// What the creator has chosen on the ideas page. It outlives a refresh of the page, so the list does not jump while ideas arrive.
+const picker = {sel: null, filter: 'all', sort: 'fit', compare: [], side: false, rejecting: null};
+const wide = matchMedia('(min-width: 900px)');
+const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+/** One number out of 100 from the four scores. An idea written before scores existed has none. */
+const fit = (i) => (i.scores ? Math.round(mean(SCORE_NAMES.map(([k]) => i.scores[k].n)) * 10) : null);
+const fitMark = (i) => { const n = fit(i); return `<span class="fit ${n == null ? '' : n >= 80 ? 'good' : n < 60 ? 'weak' : ''}" title="${n == null ? 'Not scored yet' : 'Claude\'s guess out of 100, from the four scores'}">${n ?? '–'}</span>`; };
+const nameLine = (i) => (i.known === true ? 'known name' : i.known === false ? 'unknown name' : '');
+const historyLine = (i, d) => {
+  const t = d.tested || [];
+  if (!t.length) return 'No test has been read at 72 hours yet, so there is nothing to set this beside.';
+  let like = t.filter((x) => x.engine === i.engine), by = 'this structure';
+  if (!like.length) { like = t.filter((x) => x.kind === i.kind); by = 'this kind of story'; }
+  if (!like.length) return `None of your ${t.length} tested reel${t.length === 1 ? ' is' : 's are'} this kind of story.`;
+  return `${like.length} tested reel${like.length === 1 ? '' : 's'} with ${by}: ${like.slice(0, 3).map((x) => x.title).join(', ')}${like.length > 3 ? ' and more' : ''}. People watched ${Math.round(mean(like.map((x) => x.watchedPct)))}% of ${like.length === 1 ? 'it' : 'them'} on average, against ${Math.round(mean(t.map((x) => x.watchedPct)))}% across all your tests.`;
+};
+const imagesLine = (i) => (i.images == null ? '' : i.images === 0 ? 'No free files found on Wikimedia Commons.' : `About ${i.images.toLocaleString()} free file${i.images === 1 ? '' : 's'} on Wikimedia Commons.`);
+const dossier = (i, d) => {
+  const on = d.saved.some((x) => x.id === i.id), listed = d.ideas.some((x) => x.id === i.id), comparing = picker.compare.includes(i.id);
+  const old = d.ideas.filter((x) => !x.scores).length;
+  const row = (dt, dd) => (dd ? `<dt>${dt}</dt><dd>${dd}</dd>` : '');
+  return `<div class="card idea dossier ${d.busy === 'all' ? 'swapping' : ''}" id="dossier">
+    <div class="scriptrow"><div style="flex:1;min-width:0"><p class="eyebrow">${esc(i.kind)} · ${esc(i.engine)} · ${i.seconds} s</p><h2>${esc(i.title)}</h2></div><button class="star ${on ? 'on' : ''}" data-staridea="${esc(i.id)}" aria-pressed="${on}" aria-label="${on ? 'Remove star from' : 'Star'} ${esc(i.title)}" title="${on ? 'Starred. Press to remove.' : 'Star to save for later'}">${on ? '★' : '☆'}</button></div>
+    <p class="hookline">${esc(i.absurd || i.hook?.say || '')}</p>
+    <p class="story">${esc(i.story)}</p>
+    ${i.scores ? `<div class="scores">${SCORE_NAMES.map(([k, label, what]) => `<div title="${esc(what)}"><span>${label}</span><b>${i.scores[k].n}<small>/10</small></b><p>${esc(i.scores[k].why)}</p></div>`).join('')}</div>
+    <p class="muted small" style="margin:0 0 .9rem">The scores are Claude's guesses from memory. Nothing has checked them.</p>`
+    : listed ? `<p class="muted small">${d.busy === 'enrich' ? '<span class="spinner"></span>Scoring the older ideas. This takes a minute.' : `This idea was written before scores, story beats and evidence were added. <button type="button" class="linkbtn" id="enrich" ${d.busy ? 'disabled' : ''}>Add them to ${old === 1 ? 'it' : `the ${old} older ideas`}</button>`}</p>` : ''}
+    <dl>
+      ${row('Story beats', i.beats?.length ? `<ol>${i.beats.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>` : '')}
+      ${row('Who did it', esc(i.doer))}
+      ${row('Stands on', esc(i.anchor))}
+      ${row('Sent to', esc(i.send))}
+      ${row('The name', i.absurd ? `${esc(i.subject || '')}${i.subject ? '. ' : ''}${i.known ? 'One your audience knows.' : 'One your audience has not heard of.'}` : '')}
+      ${row('Where', esc(i.where))}
+      ${row('Evidence', [esc(i.evidence), imagesLine(i)].filter(Boolean).join(' '))}
+      ${row('Already told', esc(i.covered))}
+      ${row('Your history', esc(historyLine(i, d)))}
+      ${row('On screen', esc(i.hook?.text))}${row('First shot', esc(i.hook?.visual))}${row('Ends on', esc(i.ending))}
+      ${row('Structure', `${esc(i.engine)}${(d.engines || []).find(([n]) => n === i.engine) ? `: ${esc(d.engines.find(([n]) => n === i.engine)[1])}` : ''}`)}
+    </dl>
+    ${i.risk ? `<p class="care"><b>Take care.</b> ${esc(i.risk)}</p>` : ''}
+    ${picker.rejecting === i.id ? `<div class="whynot"><p style="margin:0 0 .5rem"><b>Why not?</b> <span class="muted">The next ideas learn from it.</span></p>
+      <div class="row">${REASONS.map((r) => `<button type="button" class="chip" data-why="${esc(r)}">${r}</button>`).join('')}</div>
+      <form class="row" id="whyform" style="margin-top:.6rem"><input type="text" id="whytext" maxlength="200" aria-label="Your own reason" placeholder="Or say it your way" style="flex:1;min-width:10rem"><button class="btn">Remove</button><button type="button" class="btn quiet" data-why="">No reason</button><button type="button" class="btn quiet" id="keep">Keep it</button></form></div>`
+    : `<div class="row acts">
+      <button class="btn primary" data-pick="${esc(i.id)}" ${d.busy ? 'disabled' : ''}>Write this script</button>
+      <button type="button" class="btn" id="cmp" aria-pressed="${comparing}">${comparing ? '✓ In the comparison' : 'Compare'}</button>
+      ${listed ? `<button type="button" class="btn quiet" id="notme" ${d.busy === 'all' ? 'disabled' : ''}>Not for me</button>` : ''}
+    </div>`}
+  </div>`;
+};
+const compareTable = (ideas, d) => {
+  const line = (label, cell) => `<tr><th scope="row">${label}</th>${ideas.map((i) => `<td>${cell(i) || '<span class="muted">–</span>'}</td>`).join('')}</tr>`;
+  return `<div class="card cmp"><table>
+    <thead><tr><td></td>${ideas.map((i) => `<th scope="col"><span class="eyebrow">${esc(i.kind)} · ${i.seconds} s</span><br>${esc(i.title)}</th>`).join('')}</tr></thead><tbody>
+    ${line('Fit', (i) => fitMark(i))}
+    ${SCORE_NAMES.map(([k, label]) => line(label, (i) => (i.scores ? `<b>${i.scores[k].n}</b> <span class="muted">${esc(i.scores[k].why)}</span>` : ''))).join('')}
+    ${line('The detail', (i) => esc(i.absurd || i.story))}
+    ${line('Story beats', (i) => (i.beats?.length ? `<ol>${i.beats.map((b) => `<li>${esc(b)}</li>`).join('')}</ol>` : ''))}
+    ${line('The name', (i) => `${esc(i.subject || '')}${nameLine(i) ? `, ${nameLine(i)}` : ''}`)}
+    ${line('Where', (i) => esc(i.where))}
+    ${line('Stands on', (i) => esc(i.anchor))}
+    ${line('Sent to', (i) => esc(i.send))}
+    ${line('Evidence', (i) => [esc(i.evidence), imagesLine(i)].filter(Boolean).join(' '))}
+    ${line('Already told', (i) => esc(i.covered))}
+    ${line('Take care', (i) => esc(i.risk))}
+    ${line('', (i) => `<button class="btn primary" data-pick="${esc(i.id)}" ${d.busy ? 'disabled' : ''}>Write this script</button> <button type="button" class="btn quiet" data-drop="${esc(i.id)}">Take out</button>`)}
+  </tbody></table></div>`;
+};
+/** Draw the filters, the list and the chosen idea from what is already loaded. Choosing, sorting and filtering never ask the server. */
+function paintIdeas(d, focus) {
+  const box = $('#picker'); if (!box) return;
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const everything = [...d.ideas, ...d.saved.filter((s) => !d.ideas.some((i) => i.id === s.id))];
+  const filters = [['all', 'All', () => true], ...[...new Set(d.ideas.map((i) => i.kind).filter(Boolean))].map((k) => ['kind:' + k, cap(k), (i) => i.kind === k]),
+    ['known', 'Known names', (i) => i.known === true], ['unknown', 'Unknown names', (i) => i.known === false], ['60', '60 s', (i) => i.seconds <= 60], ['90', '90 s', (i) => i.seconds === 90]]
+    .map(([key, label, test]) => ({key, label, list: d.ideas.filter(test)}));
+  filters.push({key: 'starred', label: '★ Starred', list: d.saved});
+  if (!filters.some((f) => f.key === picker.filter && f.list.length)) picker.filter = 'all';
+  picker.compare = picker.compare.filter((id) => everything.some((i) => i.id === id));
+  const order = {fit: (a, b) => (fit(b) ?? -1) - (fit(a) ?? -1), new: () => 0, short: (a, b) => a.seconds - b.seconds}[picker.sort];
+  const list = [...filters.find((f) => f.key === picker.filter).list].sort(order);
+  if (!list.some((i) => i.id === picker.sel)) picker.sel = wide.matches && list.length ? list[0].id : null;
+  if (picker.rejecting !== picker.sel) picker.rejecting = null;
+  const chosen = list.find((i) => i.id === picker.sel), compared = picker.compare.map((id) => everything.find((i) => i.id === id));
+  if (compared.length < 2) picker.side = false;
+  const rowHtml = (i) => `<button type="button" class="irow" data-sel="${esc(i.id)}" aria-current="${i.id === picker.sel}"><b><span>${esc(i.title)}</span>${fitMark(i)}</b>
+    <span class="muted small">${[esc(i.where), `${i.seconds} s`, nameLine(i), d.saved.some((x) => x.id === i.id) ? '★' : '', picker.compare.includes(i.id) ? 'comparing' : ''].filter(Boolean).join(' · ')}</span></button>${!wide.matches && i.id === picker.sel ? dossier(i, d) : ''}`;
+  box.innerHTML = `
+    ${compared.length ? `<div class="cmpbar"><span><b>Comparing</b> ${compared.map((i) => esc(i.title)).join(', ')}</span><span class="row">${picker.side ? '<button type="button" class="btn" id="back">Back to the list</button>' : `<button type="button" class="btn" id="side" ${compared.length < 2 ? 'disabled title="Add one more idea to compare"' : ''}>Side by side</button>`}<button type="button" class="btn quiet" id="clear">Clear</button></span></div>` : ''}
+    ${picker.side ? compareTable(compared, d) : `
+    <div class="filters">${filters.filter((f) => f.key === 'all' || f.list.length).map((f) => `<button type="button" class="chip" data-filter="${esc(f.key)}" aria-pressed="${f.key === picker.filter}">${esc(f.label)}<span class="count">${f.list.length}</span></button>`).join('')}
+      <label class="sortby muted small">Sort <select id="sort">${[['fit', 'Best fit'], ['new', 'Newest'], ['short', 'Shortest']].map(([k, l]) => `<option value="${k}" ${k === picker.sort ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+    <div class="picker"><div class="ilist ${d.busy === 'all' ? 'swapping' : ''}">${d.busy === 'add' ? '<div class="sk" style="height:3.4rem;margin:.5rem"></div>' : ''}${list.map(rowHtml).join('') || '<p class="muted" style="margin:1rem">No ideas on the list. Generate one.</p>'}</div>
+      ${wide.matches ? (chosen ? dossier(chosen, d) : '') : ''}</div>`}`;
+  const again = (f) => paintIdeas(d, f);
+  box.querySelectorAll('[data-sel]').forEach((b) => (b.onclick = () => { picker.sel = !wide.matches && picker.sel === b.dataset.sel ? null : b.dataset.sel; again(b.dataset.sel); }));
+  box.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { picker.filter = b.dataset.filter; picker.sel = null; again(); }));
+  const on = (sel, fn) => { const el = $(sel, box); if (el) el.onclick = fn; };
+  if ($('#sort', box)) $('#sort', box).onchange = (e) => { picker.sort = e.target.value; again(); $('#sort', box)?.focus(); };
+  // Up and down move through the list, so ideas can be read one after another without the mouse.
+  const rows = [...box.querySelectorAll('[data-sel]')];
+  if ($('.ilist', box)) $('.ilist', box).onkeydown = (e) => {
+    const at = rows.indexOf(document.activeElement), to = e.key === 'ArrowDown' ? at + 1 : e.key === 'ArrowUp' ? at - 1 : -1;
+    if (at < 0 || !rows[to]) return;
+    e.preventDefault();
+    if (wide.matches) { picker.sel = rows[to].dataset.sel; again(picker.sel); } else rows[to].focus();
+  };
+  on('#cmp', () => {
+    if (picker.compare.includes(picker.sel)) picker.compare = picker.compare.filter((id) => id !== picker.sel);
+    else if (picker.compare.length >= 3) return toast('Three ideas at most. Take one out first.');
+    else picker.compare.push(picker.sel);
+    again();
+  });
+  on('#side', () => { picker.side = true; again(); });
+  on('#back', () => { picker.side = false; again(); });
+  on('#clear', () => { picker.compare = []; picker.side = false; again(); });
+  box.querySelectorAll('[data-drop]').forEach((b) => (b.onclick = () => { picker.compare = picker.compare.filter((id) => id !== b.dataset.drop); again(); }));
+  on('#notme', () => { picker.rejecting = picker.sel; again(); $('#whytext')?.focus(); });
+  on('#keep', () => { picker.rejecting = null; again(); });
+  on('#enrich', async () => { try { await api('ideas/enrich', {method: 'POST', body: {}}); route(); } catch (x) { flash(x); } });
+  const reject = async (why) => { try { await api(`ideas/${encodeURIComponent(picker.sel)}/reject`, {method: 'POST', body: {why}}); toast('Idea removed'); picker.sel = null; route(); } catch (x) { flash(x); } };
+  box.querySelectorAll('[data-why]').forEach((b) => (b.onclick = () => reject(b.dataset.why)));
+  if ($('#whyform', box)) $('#whyform', box).onsubmit = (e) => { e.preventDefault(); reject($('#whytext').value); };
+  wireIdeas();
+  if (focus) box.querySelector(`[data-sel="${CSS.escape(focus)}"]`)?.focus();
+}
+let ideasData = null;
+wide.addEventListener('change', () => { if (ideasData && $('#picker')) paintIdeas(ideasData); });
 async function ideasScreen() {
-  const d = await api('ideas');
-  const card = (i) => ideaCard(i, d, true);
+  const d = (ideasData = await api('ideas'));
   const note = $('#note')?.value ?? '';
   app.innerHTML = `
-    <div class="head"><h1>Ideas${tip('Video ideas from your niche. Pick one and the facts are researched and the script is written. It then shows under Scripts. Remove any you do not like, or generate another.')}</h1>
+    <div class="head"><h1>Ideas${tip('Video ideas from your niche. Choose one on the left to read everything about it. Write this script researches the facts and writes it, and it then shows under Scripts.')}</h1>
     <div class="row"><span class="muted small">${d.ideas.length} on the list</span><a class="chip" href="#/starred">★ Starred<span class="count">${d.saved.length + d.scripts.filter((s) => s.starred).length}</span></a><a class="chip" href="#/niche">Your niche</a></div></div>
     <div id="err">${d.error ? `<div class="err">${esc(d.error)}</div>` : ''}</div>
     ${!d.hasNiche ? `<div class="card"><p>Describe your niche first, so the ideas fit you.</p><a class="btn primary" href="#/niche">Write your niche</a></div>` : `
     <form class="ask" id="regen">
       <input type="text" id="note" maxlength="200" aria-label="Want something specific? (optional)" placeholder="Want something specific? For example: more scams, or something from Japan">
-      <button class="btn primary" ${d.busy ? 'disabled' : ''}>${d.busy === 'add' ? '<span class="spinner"></span>Writing one' : 'Generate one'}</button>
-      <button class="btn" type="button" id="all" ${d.busy ? 'disabled' : ''}>${d.busy === 'all' ? '<span class="spinner"></span>Finding five' : 'Replace all with five'}</button>${tip('Generate one adds an idea to the list. Replace all swaps the whole list for five new ones. Ideas you remove or replace do not come back, unless you star them.')}
+      <button class="btn primary" ${d.busy ? 'disabled' : ''}>${d.busy === 'add' ? '<span class="spinner"></span>Writing' : 'Generate one'}</button>
+      <button class="btn" type="button" id="five" ${d.busy ? 'disabled' : ''}>Five more</button>
+      <button class="btn quiet" type="button" id="all" ${d.busy ? 'disabled' : ''}>${d.busy === 'all' ? '<span class="spinner"></span>Finding five' : 'Replace all'}</button>${tip('Generate one and Five more add to the list. Replace all swaps the whole list for five new ones. Ideas you replace or pass on do not come back, unless you star them.')}
     </form>
-    ${d.ideas.length || d.busy ? `<div class="ideas">${d.busy === 'add' ? '<div class="card sk" style="min-height:12rem;margin:0"></div>' : ''}${d.ideas.map(card).join('')}</div>` : '<p class="muted">No ideas on the list. Generate one.</p>'}
-    <p class="muted small">Ideas are written from memory and are not fact-checked yet. Every fact is checked against sources when you pick one.</p>`}`;
+    <div id="picker"></div>
+    <p class="muted small">Ideas, scores and story beats are written from memory and are not fact-checked yet. Every fact is checked against sources when you pick one.</p>`}`;
   if ($('#note')) $('#note').value = note;
-  const regen = async (add) => { try { await api('ideas/regenerate', {method: 'POST', body: {add, note: $('#note').value}}); route(); } catch (x) { flash(x); } };
-  if ($('#regen')) $('#regen').onsubmit = (e) => { e.preventDefault(); regen(true); };
-  if ($('#all')) $('#all').onclick = () => { if (!d.ideas.length || confirm(`Replace all ${d.ideas.length} ideas with five new ones? The ones on the list now do not come back, unless you star them.`)) regen(false); };
-  app.querySelectorAll('[data-remove]').forEach((b) => (b.onclick = async () => {
-    try { await api('ideas/' + encodeURIComponent(b.dataset.remove), {method: 'DELETE'}); toast('Idea removed'); route(); } catch (x) { flash(x); }
-  }));
-  wireIdeas();
+  const regen = async (add, five) => { try { await api('ideas/regenerate', {method: 'POST', body: {add, five, note: $('#note').value}}); route(); } catch (x) { flash(x); } };
+  if ($('#regen')) $('#regen').onsubmit = (e) => { e.preventDefault(); regen(true, false); };
+  if ($('#five')) $('#five').onclick = () => regen(true, true);
+  if ($('#all')) $('#all').onclick = () => { if (!d.ideas.length || confirm(`Replace all ${d.ideas.length} ideas with five new ones? The ones on the list now do not come back, unless you star them.`)) regen(false, false); };
+  paintIdeas(d);
   // While ideas are being found, keep what the creator is typing: refresh only when the wait is over.
   if (d.busy) { const poll = async () => { const now = await api('ideas').catch(() => null); if (now && !now.busy) route(); else timer = setTimeout(poll, 2000); }; timer = setTimeout(poll, 2000); }
 }
-
 async function nicheScreen() {
   const {text} = await api('niche');
   app.innerHTML = `
@@ -1034,7 +1311,9 @@ async function scriptScreen(id, mode) {
   app.innerHTML = head + `
     ${s.error ? `<div class="err"><b>The rewrite did not finish, so this is the version from before.</b>\n${esc(s.error)}</div>` : ''}
     ${failing ? `<div class="err"><b>Worth fixing. This does not stop you filming or testing.</b>\n${esc(s.checks.filter((c) => !c.ok && c.level !== 'hint').map((c) => c.detail).join('\n'))}</div>` : ''}
-    ${s.plan?.question ? `<p class="muted small" style="margin:0 0 .6rem">The opening leaves this question: <b>${esc(s.plan.question)}</b></p>` : ''}
+    ${s.plan?.stakes ? `<p class="muted small" style="margin:0 0 .3rem">The stakes: <b>${esc(s.plan.stakes)}</b></p>` : ''}
+    ${s.plan?.question ? `<p class="muted small" style="margin:0 0 ${s.plan.fakeNote ? '.3rem' : '.6rem'}">The big question: <b>${esc(s.plan.question)}</b></p>` : ''}
+    ${s.plan?.fakeNote ? `<p class="muted small" style="margin:0 0 .6rem">The head fake: <b>${esc(s.plan.fakeNote)}</b></p>` : ''}
     <div id="err"></div>
     <div class="scripthead">
       <a class="btn primary" href="#/script/${enc}/read">Teleprompter</a>
@@ -1135,7 +1414,7 @@ function verdictText(v, variants) {
 }
 const verdictPill = (t) => t.verdict.state === 'clear' ? `<span class="pill approved">${esc(t.labels['abcd'.indexOf(t.verdict.winner)])} won</span>` : t.verdict.state === 'close' ? '<span class="pill running">Too close to call</span>' : t.posted ? `<span class="pill done">${t.posted} of ${t.labels.length} posted</span>` : '<span class="pill">Not posted yet</span>';
 
-const PROD = {splitting: 'Finding the openings in the take', editing: 'Editing the versions', captioning: 'Writing the caption', done: 'Made', failed: 'Stopped'};
+const PROD = {splitting: 'Finding the openings in the take', editing: 'Editing the versions', captioning: 'Writing the caption and comment', done: 'Made', failed: 'Stopped'};
 const hourName = (h) => new Date(2000, 0, 1, h).toLocaleTimeString([], {hour: 'numeric'});
 const soon = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return `${today ? 'today' : d.toLocaleDateString([], {weekday: 'long'})} at about ${d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}`; };
 const mins = (sec) => (sec < 90 ? 'about a minute' : `about ${Math.round(sec / 60)} min`);
@@ -1146,7 +1425,7 @@ function takeCard(p, ahead, wait = 0) {
   const done = p.versions.filter((v) => v.state === 'done').length, now = p.versions.find((v) => v.state === 'editing');
   const headline = p.status === 'failed' ? 'Stopped' : p.status === 'done' ? 'Made'
     : p.status === 'splitting' ? 'Finding your opening in the take'
-    : p.status === 'captioning' ? 'Writing the caption, then the test opens'
+    : p.status === 'captioning' ? 'Writing the caption and comment, then the test opens'
     : now ? `Making version ${p.versions.indexOf(now) + 1} of ${total}`
     : ahead ? `Waiting for “${ahead}” to finish` : 'Starting';
   const row = (v, i) => {
@@ -1158,7 +1437,7 @@ function takeCard(p, ahead, wait = 0) {
   };
   const ghost = (i) => `<div class="tk-row ghost"><span class="tk-thumb">${p.versions.length + i + 1}</span><span class="tk-what"><b>Another opening</b><span class="muted small">Chosen when version 1 is edited</span></span><span class="pill">Waiting</span></div>`;
   return `<div class="card take">
-    <div class="tk-head"><div><b class="tk-title">${esc(p.title)}</b> <span class="pill">${p.test === 'opening' ? 'Opening animation test' : 'Opening line test'}</span><br>
+    <div class="tk-head"><div><b class="tk-title">${esc(p.title)}</b> <span class="pill">${p.test === 'none' ? 'One video' : p.test === 'opening' ? 'Opening animation test' : 'Opening line test'}</span><br>
       <span class="${p.status === 'failed' ? 'bad' : 'muted'} small">${headline}${working && p.leftSec ? ` · ${mins(p.leftSec + wait)} until the test is ready` : ''}</span></div>
       ${working ? '' : `<button class="btn quiet" data-drop="${esc(p.id)}">Clear</button>`}</div>
     ${working && total ? `<div class="tk-bar"><i style="width:${Math.round(100 * (done + (now ? Math.min(.9, now.elapsedSec / Math.max(1, now.elapsedSec + now.leftSec)) : 0)) / total)}%"></i></div>` : ''}
@@ -1237,6 +1516,7 @@ async function newTestScreen() {
         <datalist id="labels"></datalist>
       </div>
       <div class="field"><span>Caption, the same for every version</span><textarea name="caption" rows="3" maxlength="${d.limits.captionChars}" placeholder="Caption and hashtags"></textarea></div>
+      <div class="field"><span>First comment, the same for every version</span><textarea name="comment" rows="2" maxlength="${d.limits.commentChars}" placeholder="Posted under each version as you, once it is up. Leave empty for none."></textarea></div>
       <button class="btn primary wide">Create the test</button>
       <p class="muted small" style="margin-top:.6rem">Nothing is posted yet. You post each version yourself from the test.</p>
     </form>`}`;
@@ -1253,7 +1533,7 @@ async function newTestScreen() {
     e.preventDefault();
     const f = new FormData(form);
     const variants = f.getAll('run').map((run) => ({run, label: form.querySelector(`[data-label="${CSS.escape(run)}"]`).value}));
-    try { const {id} = await api('trials', {method: 'POST', body: {name: f.get('name'), variable: f.get('variable'), caption: f.get('caption'), variants}}); location.hash = '#/test/' + encodeURIComponent(id); } catch (x) { flash(x); }
+    try { const {id} = await api('trials', {method: 'POST', body: {name: f.get('name'), variable: f.get('variable'), caption: f.get('caption'), comment: f.get('comment'), variants}}); location.hash = '#/test/' + encodeURIComponent(id); } catch (x) { flash(x); }
   };
 }
 
@@ -1295,7 +1575,7 @@ async function testScreen(id) {
         ${line('Read', 'hours after posting', 'hours', 1, ' h')}
       </tbody></table></div>
       <div class="row" style="margin-top:.75rem"><button class="btn" id="refresh">Read the numbers now</button><span class="muted small">They are also read by themselves at 24 and 72 hours while this app is running. Instagram's skip rate is an estimate.</span></div></div>` : ''}
-    ${t.caption ? `<details class="card"><summary><b>Caption</b></summary><p class="small" style="white-space:pre-wrap;margin:.6rem 0 0">${esc(t.caption)}</p></details>` : ''}
+    ${t.caption ? `<details class="card"><summary><b>Caption</b></summary><p class="small" style="white-space:pre-wrap;margin:.6rem 0 0">${esc(t.caption)}</p>${t.comment ? `<p class="small" style="white-space:pre-wrap;margin:.6rem 0 0"><b>First comment</b><br>${esc(t.comment)}</p>` : ''}</details>` : ''}
     <p><button class="btn" id="del">Delete this test</button></p>`;
   app.querySelectorAll('[data-post]').forEach((b) => (b.onclick = async () => {
     const v = t.variants.find((x) => x.id === b.dataset.post);
@@ -1339,7 +1619,7 @@ async function route(keepMessage) {
     else if (page === 'edit' && arg) await editScreen(decodeURIComponent(arg));
     else if (page === 'tests') await (arg === 'new' ? newTestScreen() : testsScreen());
     else if (page === 'test' && arg) await testScreen(decodeURIComponent(arg));
-    else await listScreen(['drafts', 'published', 'review', 'editing'].includes(page) ? page : '');
+    else await listScreen();
     clearTimeout(wait);
     if (note && $('#err')) $('#err').innerHTML = note;
     if (fresh) scrollTo(0, 0);

@@ -14,6 +14,9 @@ const draftSchema = z.object({
       layout: z.enum(LAYOUTS),
       insert: insertSchema,
       emphasis: z.array(z.number().int()).default([]),
+      /** Blueprint style: which way the camera travels to reach this scene, and a figure set beside the line it follows. */
+      move: z.enum(['right', 'down', 'up']).optional(),
+      link: z.string().optional(),
     }),
   ),
   /** Caption fixes for words the transcriber misheard. Timing is untouched. */
@@ -64,7 +67,7 @@ export function askClaude(text: string): unknown {
   const r = spawnSync('claude', ['-p', '--output-format', 'text'], {
     input: text,
     encoding: 'utf8',
-    timeout: 480_000,
+    timeout: 900_000,
     maxBuffer: 1 << 26,
   });
   if (r.status !== 0) throw new Error(`claude exited ${r.status}: ${(r.stderr || r.error?.message || '').slice(-500)}`);
@@ -136,6 +139,8 @@ export function finalize(draft: Draft, words: Word[], settings: Settings, durati
       insert,
       emphasisMs: s.emphasis.filter((e) => e >= from && e <= to).slice(0, 2).map((e) => words[e].startMs),
       line: words.slice(from, to + 1).map((w) => w.text).join(' '),
+      ...(s.move ? {move: s.move} : {}),
+      ...(s.link?.trim() ? {link: s.link.trim().slice(0, 12)} : {}),
     });
   });
   // Merge scenes that are too short to read into the previous one.

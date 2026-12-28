@@ -69,7 +69,10 @@ export async function openBrowser(): Promise<Browser> {
         ws.close();
       } catch {}
       child.kill();
-      rmSync(profile, {recursive: true, force: true});
+      // Chrome can still be writing its cache as it closes; leftover temp files must never fail an edit.
+      try {
+        rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
+      } catch {}
     },
   };
 }
@@ -122,28 +125,69 @@ async function openPage<T>(b: Browser, url: string, fn: (p: Page) => Promise<T>)
   }
 }
 
-/** A copy of a dead page from the Internet Archive, if it has one. */
-async function archived(url: string): Promise<string | null> {
-  try {
-    const r = await fetch(`https://archive.org/wayback/available?url=${encodeURIComponent(url)}`, {signal: AbortSignal.timeout(10_000)});
-    const snap = ((await r.json()) as any)?.archived_snapshots?.closest;
-    // "if_" asks for the page without the archive's own toolbar across the top.
-    return snap?.available ? String(snap.url).replace(/\/web\/(\d+)\//, '/web/$1if_/').replace(/^http:/, 'https:') : null;
-  } catch {
-    return null;
-  }
+/**
+ * The addresses a page may be kept under in the Internet Archive. A filing on the SEC's site is most often
+ * kept as the whole submission, under a shorter address than the one a filing index links to.
+ */
+export function archiveAddresses(url: string): string[] {
+  const m = url.match(/^(https?:\/\/www\.sec\.gov\/Archives\/edgar\/data\/)0*(\d+)\/(\d{10})(\d{2})(\d{6})\/(.+)$/);
+  return m ? [url, `${m[1]}${m[2]}/${m[3]}${m[4]}${m[5]}/${m[6]}`, `${m[1]}${m[2]}/${m[3]}-${m[4]}-${m[5]}.txt`] : [url];
 }
 
-export type PageText = {url: string; title: string; text: string};
+/** A copy of a dead page from the Internet Archive, if it has one. */
+async function archived(url: string): Promise<string | null> {
+  for (const u of [...new Set(archiveAddresses(url))]) {
+    try {
+      const r = await fetch(`https://archive.org/wayback/available?url=${encodeURIComponent(u)}`, {signal: AbortSignal.timeout(10_000)});
+      const snap = ((await r.json()) as any)?.archived_snapshots?.closest;
+      // "if_" asks for the page without the archive's own toolbar across the top.
+      if (snap?.available) return String(snap.url).replace(/\/web\/(\d+)\//, '/web/$1if_/').replace(/^http:/, 'https:');
+    } catch {}
+  }
+  return null;
+}
+
+/** `photos` are the captions of the pictures in the article, in page order: what the director chooses a photo by. */
+export type PageText = {url: string; title: string; text: string; photos: string[]};
+
+const MAX_PHOTOS = 6;
+
+/**
+ * Runs in the page: the pictures that belong to the article, each with the words that say what it shows.
+ * A picture with no caption and no description is left out, since nothing says what it is of; so are
+ * logos, portraits of the writer, adverts and the thumbnails of other stories.
+ */
+const PHOTOS = `(function () {
+  const out = [], seen = new Set();
+  for (const img of document.querySelectorAll('img')) {
+    const r = img.getBoundingClientRect();
+    if (r.width < 300 || r.height < 170 || r.width / r.height < 0.6 || r.width / r.height > 2.4) continue;
+    if (img.closest('nav, footer, aside, form, [role="navigation"], [role="complementary"], [role="contentinfo"]')) continue;
+    const head = img.closest('header');
+    if (head && !head.closest('article, main')) continue;
+    const name = (img.id + ' ' + (typeof img.className === 'string' ? img.className : '') + ' ' + (img.currentSrc || img.src || '')).toLowerCase();
+    if (/logo|avatar|icon|sprite|advert|sponsor|promo|byline|author/.test(name)) continue;
+    const fig = img.closest('figure'), cap = fig && fig.querySelector('figcaption');
+    // A picture that is a link to another story, with no caption of its own, is that story's, not this one's.
+    const link = img.closest('a[href]');
+    if (!cap && link && link.pathname !== location.pathname && !/\\.(jpe?g|png|webp|gif)$/i.test(link.pathname)) continue;
+    const caption = ((cap && cap.innerText) || img.alt || '').replace(/\\s+/g, ' ').trim().slice(0, 220);
+    if (caption.length < 15 || seen.has(caption)) continue;
+    seen.add(caption);
+    out.push({img, caption});
+    if (out.length >= ${MAX_PHOTOS}) break;
+  }
+  return out;
+})`;
 
 /** The readable text of a page, or why it could not be read. `url` is where it was read from, which may be an archived copy. */
 export async function pageText(b: Browser, url: string): Promise<PageText | {error: string}> {
   const read = (u: string) =>
     withPage(b, u, async (p) => {
-      const {title, text} = await p.evaluate<{title: string; text: string}>('({title: document.title, text: document.body ? document.body.innerText : ""})');
+      const {title, text, photos} = await p.evaluate<{title: string; text: string; photos: string[]}>(`({title: document.title, text: document.body ? document.body.innerText : "", photos: document.body ? ${PHOTOS}().map((x) => x.caption) : []})`);
       if (p.status >= 400) return {error: `the site answered ${p.status}`};
       if (text.length < 400 || REFUSED.test(text.slice(0, 600)) || REFUSED.test(title)) return {error: 'the site would not show the page to an automated browser'};
-      return {url: u, title, text};
+      return {url: u, title, text, photos};
     }).catch((e: Error) => ({error: e.message}));
   const first = await read(url);
   if (!('error' in first)) return first;
@@ -189,7 +233,7 @@ const LOCATE = `(function (find, kind) {
       block = a[0].parentElement;
       while (block && block !== document.body && !/^(P|LI|PRE|BLOCKQUOTE|DIV|TD|H1|H2|H3|ARTICLE|SECTION)$/.test(block.tagName)) block = block.parentElement;
       // A passage is set in a narrow column, as a phone would show it, so its words are large once the print fills the frame.
-      if (kind === 'passage' && block && block !== document.body && block.getBoundingClientRect().width > ${NARROW}) {
+      if (kind === 'passage' && block && block !== document.body && block.tagName !== 'PRE' && block.getBoundingClientRect().width > ${NARROW}) {
         for (const p of ['width', 'max-width']) block.style.setProperty(p, '${NARROW}px', 'important');
         block.style.setProperty('box-sizing', 'border-box', 'important');
       }
@@ -283,5 +327,42 @@ export async function capture(b: Browser, url: string, kind: 'headline' | 'passa
     if (!r.ok) return {error: r.why ?? 'not found'};
     writeFileSync(outFile, await p.shot(r.clip));
     return {aspect: r.clip.width / r.clip.height, marks: r.marks, dark: r.dark, scrollTo: r.scrollTo ?? undefined};
+  }).catch((e: Error) => ({error: e.message}));
+}
+
+/** Runs in the page: brings the picture with that caption into view, waits for it to load, and says where it is. */
+const FIND_PHOTO = `(async function (caption) {
+  const found = ${PHOTOS}().find((x) => x.caption === caption);
+  if (!found) return {ok: false, why: 'that photo is not on the page'};
+  const img = found.img;
+  img.loading = 'eager';
+  // A button laid over the picture, to enlarge or share it, is not part of it.
+  for (const el of (img.closest('figure') || img.parentElement).querySelectorAll('button, [role="button"]')) el.style.setProperty('visibility', 'hidden', 'important');
+  // A picture loaded only as the reader reaches it keeps its address aside until then; if the page's own script has not moved it across, it is done here.
+  if (!img.getAttribute('src') && !img.getAttribute('srcset')) {
+    const kept = [...img.attributes].find((a) => /^data-(lazy-?)?(src|original)$/.test(a.name) && a.value);
+    if (kept) {
+      // In an archived copy, an address from the site's root has to be pointed back into the archive.
+      const copy = location.host === 'web.archive.org' && kept.value.startsWith('/') && !kept.value.startsWith('/web/') && location.pathname.match(/^\\/web\\/(\\d+)[a-z_]*\\/(https?:\\/\\/[^/]+)/);
+      img.src = copy ? '/web/' + copy[1] + 'im_/' + copy[2] + kept.value : kept.value;
+    }
+  }
+  img.scrollIntoView({block: 'center'});
+  for (let i = 0; i < 30 && !(img.complete && img.naturalWidth > 0); i++) await new Promise((r) => setTimeout(r, 200));
+  if (!(img.complete && img.naturalWidth >= 300)) return {ok: false, why: 'the photo did not load'};
+  await new Promise((r) => setTimeout(r, 400));
+  const r = img.getBoundingClientRect();
+  if (r.width < 300 || r.height < 170) return {ok: false, why: 'the photo is too small'};
+  return {ok: true, clip: {x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY), width: Math.floor(r.width), height: Math.floor(r.height)}};
+})`;
+
+/** Photograph one of a page's pictures, named by its caption as `pageText` gave it. */
+export async function capturePhoto(b: Browser, url: string, caption: string, outFile: string): Promise<{aspect: number} | {error: string}> {
+  return withPage(b, url, async (p) => {
+    await p.evaluate(CLEAR).catch(() => {});
+    const r = await p.evaluate<{ok: boolean; why?: string; clip: {x: number; y: number; width: number; height: number}}>(`${FIND_PHOTO}(${JSON.stringify(caption)})`);
+    if (!r.ok) return {error: r.why ?? 'not found'};
+    writeFileSync(outFile, await p.shot(r.clip));
+    return {aspect: r.clip.width / r.clip.height};
   }).catch((e: Error) => ({error: e.message}));
 }

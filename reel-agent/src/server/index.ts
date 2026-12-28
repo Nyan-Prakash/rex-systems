@@ -47,7 +47,7 @@ type EditSettings = {
   removeFillers: boolean;
   animation: 'low' | 'medium' | 'high';
   /** How the animation is drawn. The app only makes the archive style now; edits made before that may be graphics or cartoon, and ones older still have none: graphics. */
-  style?: 'graphics' | 'cartoon' | 'archive';
+  style?: 'graphics' | 'cartoon' | 'archive' | 'blueprint';
   /**
    * How the speaker is shown in the archive style. 'cutout' keeps to the green screen (the speaker cut out in front of
    * the evidence) and no camera (the evidence alone); 'mixed' also uses the full frame and half and half. Edits saved before this existed have none: mixed.
@@ -61,7 +61,7 @@ type EditSettings = {
   musicLevel: number;
   film?: string;
 };
-const DEFAULTS: EditSettings = {tightness: 'natural', removeFillers: true, animation: 'medium', style: 'archive', speaker: 'cutout', captions: true, punchIns: true, sfx: true, sfxLevel: 8, music: true, musicLevel: 14};
+const DEFAULTS: EditSettings = {tightness: 'natural', removeFillers: true, animation: 'medium', style: 'blueprint', speaker: 'cutout', captions: true, punchIns: true, sfx: true, sfxLevel: 8, music: true, musicLevel: 14};
 
 type Job = {
   name: string;
@@ -91,6 +91,11 @@ type Job = {
 type InstagramPost = {
   status: instagram.Stage | 'published' | 'failed';
   caption: string;
+  /** The creator's own first comment, posted under the reel once it is up. */
+  comment?: string;
+  commentId?: string;
+  /** Why the comment did not go up, when the reel did. */
+  commentError?: string;
   /** Posted as a trial reel, which only people who do not follow the account see. */
   trial?: boolean;
   /** Which render of final.mp4 was posted (its modified time), so a later re-edit can be told apart. */
@@ -150,30 +155,45 @@ for (const name of readdirSync(runsDir)) {
 const finalVersion = (name: string) => Math.round(statSync(path.join(runsDir, name, 'final.mp4')).mtimeMs);
 
 /** Post a finished video to Instagram in the background, recording each stage in job.json. */
-function postToInstagram(name: string, caption: string, shareToFeed: boolean, trial?: instagram.Trial) {
+function postToInstagram(name: string, caption: string, shareToFeed: boolean, trial?: instagram.Trial, comment = '') {
   const dir = path.join(runsDir, name), final = path.join(dir, 'final.mp4');
   const update = (patch: Partial<InstagramPost>) => {
     const job = load(name)!;
     const next = {...job.instagram!, ...patch};
     save({...job, instagram: next, ...(next.status === 'published' ? {publishedAt: next.finishedAt} : {})});
   };
-  save({...load(name)!, instagram: {status: 'uploading', caption, ...(trial ? {trial: true} : {}), version: finalVersion(name), startedAt: Date.now()}});
+  save({...load(name)!, instagram: {status: 'uploading', caption, ...(comment ? {comment} : {}), ...(trial ? {trial: true} : {}), version: finalVersion(name), startedAt: Date.now()}});
   posting.add(name);
-  // Instagram wants the index at the front of the file; a copy with it moved there costs a second.
+  // Instagram wants the index at the front of the file. A heavy file is also made lighter on the way: Instagram
+  // compresses every video it is sent, and a smaller upload is quicker and fails less often. It is done off to the
+  // side, so the app goes on answering while it runs.
   const upload = path.join(dir, 'instagram.mp4');
-  const remux = spawnSync('ffmpeg', ['-v', 'error', '-y', '-i', final, '-c', 'copy', '-movflags', '+faststart', upload]);
-  const file = remux.status === 0 ? upload : final;
+  const heavy = statSync(final).size / Math.max(1, videoLength(name) ?? 1) > 1_250_000;
+  const lighter = heavy ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-c:a', 'copy'] : ['-c', 'copy'];
+  const prepared = new Promise<string>((resolve) => {
+    const child = spawn('ffmpeg', ['-v', 'error', '-y', '-i', final, ...lighter, '-movflags', '+faststart', upload]);
+    child.on('error', () => resolve(final));
+    child.on('close', (code) => resolve(code === 0 && existsSync(upload) ? upload : final));
+  });
   let stage: instagram.Stage = 'uploading';
   const key = randomBytes(24).toString('hex');
   const base = instagram.config().publicBaseUrl;
-  instagram
-    .publishReel({
-      file,
-      caption,
-      shareToFeed,
-      trial,
-      publicUrl: base ? () => (shared.set(key, file), `${base}/public/${key}/reel.mp4`) : undefined,
-      onStage: (s) => update({status: (stage = s)}),
+  prepared
+    .then((file) =>
+      instagram.publishReel({
+        file,
+        caption,
+        shareToFeed,
+        trial,
+        coverMs: instagram.coverMs(existsSync(path.join(dir, 'props.json')) ? JSON.parse(readFileSync(path.join(dir, 'props.json'), 'utf8')) : null),
+        publicUrl: base ? () => (shared.set(key, file), `${base}/public/${key}/reel.mp4`) : undefined,
+        onStage: (s) => update({status: (stage = s)}),
+      }),
+    )
+    .then(async (r) => {
+      // The reel is up whatever becomes of the comment, so a comment that fails is a note on the post, not a failed post.
+      const said = comment ? await instagram.comment(r.mediaId, comment).then((commentId) => ({commentId}), (err: Error) => ({commentError: err.message})) : {};
+      return {...r, ...said};
     })
     .then(
       (r) => update({status: 'published', finishedAt: Date.now(), ...r}),
@@ -206,7 +226,7 @@ function start(job: Job) {
   args.push('--music-level', String(s.musicLevel ?? DEFAULTS.musicLevel));
   if (s.style === 'cartoon') args.push('--style', 'cartoon');
   // The archive style shows the sources of the script the take was filmed from, when there is one.
-  if (s.style === 'archive') args.push('--style', 'archive', ...(job.script ? ['--script', job.script] : []), ...(job.opening ? ['--opening', job.opening, ...(openingLearned() ? ['--opening-learned', openingLearned()] : [])] : []));
+  if (s.style === 'archive' || s.style === 'blueprint') args.push('--style', s.style, ...(job.script ? ['--script', job.script] : []), ...(job.opening ? ['--opening', job.opening, ...(openingLearned() ? ['--opening-learned', openingLearned()] : [])] : []));
   if (s.style === 'archive' && s.speaker === 'cutout') args.push('--layouts', 'cutout_over,full_animation');
   if (s.film) args.push('--film', s.film);
   const child = spawn(path.join(root, 'node_modules/.bin/tsx'), args, {cwd: root, env: process.env});
@@ -238,6 +258,8 @@ function start(job: Job) {
     job.status = code === 0 ? 'done' : 'failed';
     if (code !== 0) job.error = state.log.filter((l) => /error|failed|Usage:/i.test(l)).slice(-3).join('\n') || `The edit stopped with code ${code}.`;
     save(job);
+    // The words to post it with are written as soon as there is a video to post: once for a script, shared by its versions.
+    if (code === 0 && job.script) void scripts.postCopy(job.script).catch(() => {});
   });
 }
 
@@ -262,11 +284,11 @@ const videoLength = (name: string): number | null => {
 /** Tests whose versions are being posted one after another right now. */
 const batches = new Set<string>();
 /** Post the given versions of a test as trial reels, each once the one before it has gone out. It stops at the first that fails. */
-async function postAll(id: string, caption: string, runs: string[]) {
+async function postAll(id: string, caption: string, runs: string[], comment = '') {
   batches.add(id);
   try {
     for (const run of runs) {
-      postToInstagram(run, caption, false, 'MANUAL');
+      postToInstagram(run, caption, false, 'MANUAL', comment);
       while (posting.has(run)) await new Promise((r) => setTimeout(r, 2000));
       if (load(run)?.instagram?.status !== 'published') break;
     }
@@ -349,7 +371,7 @@ type Production = {
   createdAt: number;
   status: 'splitting' | 'editing' | 'captioning' | 'testing' | 'done' | 'failed';
   /** What the versions differ in: the opening line that was said (one version per opening filmed), or the animation over one opening. */
-  test?: 'hook' | 'opening';
+  test?: 'hook' | 'opening' | 'none';
   /** A version with an opening is cut from the first version's edit: only its opening is drawn again. */
   variants: {label: string; source: string; run: string; opening?: OpeningKind | 'auto'}[];
   /** The animated versions have been added, once the first edit showed which openings fit the story. */
@@ -403,13 +425,14 @@ function split(p: Production) {
       : [{label: 'your own', source: p.source, letter: 'a'}];
     // Names that are free, so an earlier take of the same script is not overwritten.
     let base = safeName(p.script).slice(0, 34);
-    const letters = p.test === 'opening' ? [...'abc'] : versions.map((v) => v.letter);
+    const letters = p.test === 'opening' ? [...'abc'] : p.test === 'none' ? ['a'] : versions.map((v) => v.letter);
     // Free on disk, and not promised to another take that is waiting its turn to be edited.
     const promised = new Set(loadAuto().productions.flatMap((x) => x.variants.map((v) => v.run)));
     for (let n = 2; letters.some((l) => existsSync(path.join(runsDir, `${base}-${l}`)) || promised.has(`${base}-${l}`)); n++) base = `${safeName(p.script).slice(0, 31)}-${n}`;
     // A test of the opening animation is made from one opening line: the first one said. Its other versions are added when this one is edited.
-    if (p.test === 'opening') {
-      patchProduction(p.id, {status: 'editing', variants: [{label: 'best fit', source: versions[0].source, run: `${base}-a`, opening: 'auto'}], missed: []});
+    // With no test asked for, it is one video and stays one: the first opening line, with the opening that fits best.
+    if (p.test === 'opening' || p.test === 'none') {
+      patchProduction(p.id, {status: 'editing', variants: [{label: p.test === 'none' ? 'the video' : 'best fit', source: versions[0].source, run: `${base}-a`, opening: 'auto'}], missed: []});
       return void tick();
     }
     patchProduction(p.id, {
@@ -452,12 +475,12 @@ function advance(p: Production) {
   const ok = p.variants.filter((v) => load(v.run)?.status === 'done' && existsSync(path.join(runsDir, v.run, 'final.mp4')));
   if (!ok.length) return patchProduction(p.id, {status: 'failed', error: `The take was cut, but ${p.variants.length > 1 ? 'none of its versions' : 'it'} could not be edited. Open ${p.variants.length > 1 ? 'them' : 'it'} under Videos to see what went wrong.`});
   // One video is still a video: it is finished, there is just no test to run on it.
-  if (ok.length < 2) return patchProduction(p.id, {status: 'done', note: p.variants.length > 1 ? `Only 1 of the ${p.variants.length} versions could be edited, so there is no test. The one that worked is under Videos.` : 'The take held one opening, so there is one video and no test. It is under Videos, ready to post.'});
+  if (ok.length < 2) return patchProduction(p.id, {status: 'done', note: p.test === 'none' ? 'One video, with no test, as asked. It is under Videos, ready to post.' : p.variants.length > 1 ? `Only 1 of the ${p.variants.length} versions could be edited, so there is no test. The one that worked is under Videos.` : 'The take held one opening, so there is one video and no test. It is under Videos, ready to post.'});
   patchProduction(p.id, {status: 'captioning'});
   scripts
-    .caption(p.script)
-    .then((caption) => {
-      const exp = trials.create({name: p.title, variable: p.test === 'opening' ? 'opening' : 'hook', caption: instagram.captionProblem(caption) ? p.title : caption, auto: true, script: p.script, variants: ok.map((v) => ({run: v.run, label: v.label, lengthSec: videoLength(v.run)}))});
+    .postCopy(p.script)
+    .then((copy) => {
+      const exp = trials.create({name: p.title, variable: p.test === 'opening' ? 'opening' : 'hook', caption: instagram.captionProblem(copy.description) ? p.title : copy.description, comment: instagram.commentProblem(copy.comment) ? '' : copy.comment, auto: true, script: p.script, variants: ok.map((v) => ({run: v.run, label: v.label, lengthSec: videoLength(v.run)}))});
       patchProduction(p.id, {status: 'testing', testId: exp.id});
     })
     .catch((err: Error) => patchProduction(p.id, {status: 'failed', error: err.message}));
@@ -516,14 +539,14 @@ async function tick() {
       else {
         // Recorded before the post starts: a post that fails is left for the creator, never tried twice.
         trials.save({...trials.load(won.test.id)!, winnerPost: {variant: won.variant.id, at: Date.now()}});
-        postToInstagram(won.variant.run, won.test.caption, true);
+        postToInstagram(won.variant.run, won.test.caption, true, undefined, won.test.comment);
       }
     } else if (plan && plan.at <= Date.now()) {
       const ig = await instagram.status();
       if (!ig.connected) saveAuto({...loadAuto(), lastPostError: ig.error ?? 'Instagram is not connected.'});
       else {
         saveAuto({...loadAuto(), lastPostError: undefined});
-        postToInstagram(plan.variant.run, plan.test.caption, false, a.settings.graduation);
+        postToInstagram(plan.variant.run, plan.test.caption, false, a.settings.graduation, plan.test.comment);
       }
     }
   } catch (err) {
@@ -583,6 +606,16 @@ function autoView() {
 }
 
 // What the tests have shown about openings goes back into how the next ones are written.
+/** How the stories already tested did: for each test read at 72 hours, the share of the video watched, averaged over its versions. The ideas page sets these beside ideas of the same kind. */
+function testedStories() {
+  return trials.list().flatMap((e) => {
+    const s = e.script ? scripts.loadScript(e.script) : null;
+    if (!s || score.snapshot(e).checkpoint !== 72) return [];
+    const xs = score.rows(e).flatMap((r) => (r.watchedPct == null ? [] : [r.watchedPct]));
+    return xs.length ? [{title: s.idea.title, kind: s.idea.kind, engine: s.idea.engine, watchedPct: xs.reduce((a, b) => a + b, 0) / xs.length}] : [];
+  });
+}
+
 scripts.setLearned(() =>
   score
     .findings(trials.list())
@@ -649,6 +682,10 @@ function view(name: string) {
     directedBy: timeline?.directedBy ?? null,
     sfxCues: sfx?.length ?? null,
     music: music?.track ?? null,
+    /** The title, description and first comment written for this video's script. */
+    copy: job?.script ? scripts.savedCopy(job.script) : null,
+    writingCopy: !!job?.script && scripts.copyBusy(job.script),
+    canWriteCopy: !!job?.script && !!scripts.loadScript(job.script)?.beats.length,
   };
 }
 
@@ -683,7 +720,8 @@ function redoFrom(before: EditSettings, after: EditSettings): Step | null {
   if (before.tightness !== after.tightness || before.removeFillers !== after.removeFillers) return 'cut';
   if (before.animation !== after.animation) return 'direct';
   // The archive style has a timeline of its own, with its screenshots, so going to or from it starts at the director.
-  if ((before.style ?? 'graphics') !== (after.style ?? 'graphics') && (before.style === 'archive' || after.style === 'archive')) return 'direct';
+  const evidenced = (s: EditSettings) => s.style === 'archive' || s.style === 'blueprint';
+  if ((before.style ?? 'graphics') !== (after.style ?? 'graphics') && (evidenced(before) || evidenced(after))) return 'direct';
   // How the speaker is shown is the archive director's choice of layouts, so it starts there too.
   if (after.style === 'archive' && (before.speaker ?? 'mixed') !== (after.speaker ?? 'mixed')) return 'direct';
   // A change of style needs its film staged, or the cutouts its scenes show: both come before the composite.
@@ -829,10 +867,18 @@ const server = createServer(async (req, res) => {
     }
     if (parts[1] === 'ideas' || parts[1] === 'scripts') {
       try {
-        if (parts[1] === 'ideas' && parts.length === 2 && req.method === 'GET') return json(res, 200, {...scripts.ideasView(), scripts: scripts.listScripts()});
+        if (parts[1] === 'ideas' && parts.length === 2 && req.method === 'GET') return json(res, 200, {...scripts.ideasView(), scripts: scripts.listScripts(), tested: testedStories()});
         if (parts[1] === 'ideas' && parts[2] === 'regenerate' && req.method === 'POST') {
-          const b = await body<{id?: string; note?: string; add?: boolean}>(req);
-          scripts.regenerate(b.id ?? null, b.note ?? '', b.add === true);
+          const b = await body<{id?: string; note?: string; add?: boolean; five?: boolean}>(req);
+          scripts.regenerate(b.id ?? null, b.note ?? '', b.add === true, b.five === true);
+          return json(res, 200, scripts.ideasView());
+        }
+        if (parts[1] === 'ideas' && parts[2] === 'enrich' && parts.length === 3 && req.method === 'POST') {
+          scripts.enrich();
+          return json(res, 200, scripts.ideasView());
+        }
+        if (parts[1] === 'ideas' && parts[3] === 'reject' && req.method === 'POST') {
+          scripts.removeIdea(parts[2], (await body<{why?: string}>(req)).why ?? '');
           return json(res, 200, scripts.ideasView());
         }
         if (parts[1] === 'ideas' && parts[3] === 'star' && req.method === 'POST') {
@@ -856,6 +902,7 @@ const server = createServer(async (req, res) => {
           else if (parts[3] === 'rewrite' && req.method === 'POST') scripts.rewrite(id, (await body<{note?: string}>(req)).note ?? '');
           else if (parts[3] === 'openings' && req.method === 'POST') scripts.openings(id);
           else if (parts[3] === 'star' && req.method === 'POST') scripts.star(id, (await body<{on?: boolean}>(req)).on === true);
+          else if (parts[3] === 'stage' && req.method === 'POST') scripts.setStage(id, (await body<{stage: scripts.Column}>(req)).stage);
           else if (parts[3] === 'undo' && req.method === 'POST') scripts.undo(id);
           else if (parts[3] === 'chat' && req.method === 'POST') scripts.chat(id, (await body<{message?: string}>(req)).message ?? '');
           else if (!(parts.length === 3 && req.method === 'GET')) return json(res, 404, {error: 'Not found'});
@@ -884,9 +931,9 @@ const server = createServer(async (req, res) => {
       const source = path.join(uploadsDir, path.basename(b.upload ?? ''));
       const script = scripts.loadScript(safeName(b.script ?? ''));
       if (!b.upload || !existsSync(source)) return json(res, 400, {error: 'Upload a take first.'});
-      const test = b.test === 'opening' ? ('opening' as const) : ('hook' as const);
+      const test = b.test === 'opening' ? ('opening' as const) : b.test === 'none' ? ('none' as const) : ('hook' as const);
       if (!script || scripts.takeHooks(script.id).length < 2) return json(res, 400, {error: 'Pick a script that has its three openings written.'});
-      const p: Production = {id: `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`, script: script.id, title: script.idea.title, source, test, settings: {...DEFAULTS, ...b.settings, ...(test === 'opening' ? {style: 'archive' as const} : {})}, createdAt: Date.now(), status: 'splitting', variants: []};
+      const p: Production = {id: `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`, script: script.id, title: script.idea.title, source, test, settings: {...DEFAULTS, ...b.settings, ...(test !== 'hook' ? {style: b.settings?.style === 'blueprint' ? ('blueprint' as const) : ('archive' as const)} : {})}, createdAt: Date.now(), status: 'splitting', variants: []};
       const a = loadAuto();
       saveAuto({...a, productions: [...a.productions, p]});
       void tick();
@@ -911,7 +958,7 @@ const server = createServer(async (req, res) => {
         const ok = new Set(testable().map((v) => v.name));
         const bad = (b.variants ?? []).find((v) => !ok.has(v.run ?? ''));
         if (bad) return json(res, 400, {error: `"${bad.run ?? ''}" is not a finished video that can be tested.`});
-        const problem = instagram.captionProblem((b.caption ?? '').trim());
+        const problem = instagram.captionProblem((b.caption ?? '').trim()) ?? instagram.commentProblem((b.comment ?? '').trim());
         if (problem) return json(res, 400, {error: problem});
         try {
           return json(res, 200, {id: trials.create({...b, variants: (b.variants ?? []).map((v) => ({...v, lengthSec: videoLength(v.run!)}))}).id});
@@ -935,7 +982,7 @@ const server = createServer(async (req, res) => {
         if (waiting.some((x) => running.has(x.run))) return json(res, 409, {error: 'A version is still editing.'});
         if (trialsToday() + waiting.length > score.RULES.perDay) return json(res, 409, {error: `That would make more than ${score.RULES.perDay} trial reels in 24 hours. More than that splits the views thin, and Instagram has paused trial reels on accounts that post many in a day.`});
         if (!(await instagram.status()).connected) return json(res, 409, {error: 'Connect Instagram first.'});
-        void postAll(exp.id, exp.caption, waiting.map((x) => x.run));
+        void postAll(exp.id, exp.caption, waiting.map((x) => x.run), exp.comment);
         return json(res, 200, trialView(trials.load(exp.id)!));
       }
       if (parts[3] === 'refresh' && req.method === 'POST') {
@@ -961,7 +1008,7 @@ const server = createServer(async (req, res) => {
         if (!vjob || !existsSync(path.join(runsDir, v.run, 'final.mp4'))) return json(res, 409, {error: 'The video for this version is no longer here.'});
         if (trialsToday() >= score.RULES.perDay) return json(res, 409, {error: `${score.RULES.perDay} trial reels have gone out in the last 24 hours. More than that splits the views thin, and Instagram has paused trial reels on accounts that post many in a day. Post this one tomorrow.`});
         if (!(await instagram.status()).connected) return json(res, 409, {error: 'Connect Instagram first.'});
-        postToInstagram(v.run, exp.caption, false, 'MANUAL');
+        postToInstagram(v.run, exp.caption, false, 'MANUAL', exp.comment);
         return json(res, 200, trialView(trials.load(exp.id)!));
       }
       return json(res, 404, {error: 'Not found'});
@@ -1000,19 +1047,26 @@ const server = createServer(async (req, res) => {
       return json(res, 200, view(name));
     }
 
+    // Write the title, description and first comment again. It answers when they are written.
+    if (parts[3] === 'copy' && req.method === 'POST') {
+      if (!job.script || !scripts.loadScript(job.script)?.beats.length) return json(res, 409, {error: 'This video has no script, so there are no verified facts to write from.'});
+      await scripts.postCopy(job.script, !scripts.copyBusy(job.script));
+      return json(res, 200, view(name));
+    }
+
     // Post the finished video to Instagram as a Reel. It answers at once; the post carries on in the background.
     if (parts[3] === 'instagram' && req.method === 'POST') {
-      const b = await body<{caption?: string; shareToFeed?: boolean}>(req);
-      const caption = (b.caption ?? '').trim();
+      const b = await body<{caption?: string; comment?: string; shareToFeed?: boolean}>(req);
+      const caption = (b.caption ?? '').trim(), comment = (b.comment ?? '').trim();
       if (running.has(name)) return json(res, 409, {error: 'This video is still editing.'});
       if (posting.has(name)) return json(res, 409, {error: 'This video is already being posted.'});
       if (!existsSync(path.join(runsDir, name, 'final.mp4'))) return json(res, 409, {error: 'There is no finished video to post yet.'});
       if (job.instagram?.status === 'published' && job.instagram.version === finalVersion(name)) return json(res, 409, {error: 'This version of the video is already on Instagram.'});
       if (trials.inUse().has(name)) return json(res, 409, {error: 'This video is part of a test. Post it from the test, so it goes out as a trial reel.'});
-      const problem = instagram.captionProblem(caption);
+      const problem = instagram.captionProblem(caption) ?? instagram.commentProblem(comment);
       if (problem) return json(res, 400, {error: problem});
       if (!(await instagram.status()).connected) return json(res, 409, {error: 'Connect Instagram first.'});
-      postToInstagram(name, caption, b.shareToFeed !== false);
+      postToInstagram(name, caption, b.shareToFeed !== false, undefined, comment);
       return json(res, 200, view(name));
     }
 

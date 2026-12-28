@@ -36,7 +36,7 @@ export type Variant = {
   graduatedAt?: number;
   readError?: string;
 };
-export type Experiment = {id: string; name: string; variable: Variable; caption: string; createdAt: number; variants: Variant[]; /** Made by the app from a take of this script, and posted by it. */ auto?: boolean; script?: string; /** The version the app posted to followers as an ordinary reel, once the test was read at 72 hours. */ winnerPost?: {variant: string; at: number}};
+export type Experiment = {id: string; name: string; variable: Variable; caption: string; /** The creator's own first comment, posted under each version. */ comment?: string; createdAt: number; variants: Variant[]; /** Made by the app from a take of this script, and posted by it. */ auto?: boolean; script?: string; /** The version the app posted to followers as an ordinary reel, once the test was read at 72 hours. */ winnerPost?: {variant: string; at: number}};
 
 const file = (id: string) => path.join(dir, `${id}.json`);
 export const validId = (id: string) => /^[a-z0-9][a-z0-9-]*$/.test(id);
@@ -53,7 +53,7 @@ export const list = (): Experiment[] =>
 /** Videos that already belong to a test. A video is tested once: a trial reel has to be new to Instagram. */
 export const inUse = () => new Set(list().flatMap((e) => e.variants.map((v) => v.run)));
 
-export function create(input: {name?: string; variable?: string; caption?: string; auto?: boolean; script?: string; variants?: {run?: string; label?: string; lengthSec?: number | null}[]}): Experiment {
+export function create(input: {name?: string; variable?: string; caption?: string; comment?: string; auto?: boolean; script?: string; variants?: {run?: string; label?: string; lengthSec?: number | null}[]}): Experiment {
   const name = (input.name ?? '').trim();
   const variants = (input.variants ?? []).map((v) => ({run: (v.run ?? '').trim(), label: (v.label ?? '').trim(), lengthSec: v.lengthSec ?? null}));
   if (!name) throw new Error('Give the test a name.');
@@ -69,7 +69,7 @@ export function create(input: {name?: string; variable?: string; caption?: strin
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'test';
   let id = slug;
   for (let n = 2; existsSync(file(id)); n++) id = `${slug}-${n}`;
-  const exp: Experiment = {id, name, variable: input.variable as Variable, caption: (input.caption ?? '').trim(), createdAt: Date.now(), ...(input.auto ? {auto: true, script: input.script} : {}), variants: variants.map((v, i) => ({id: 'abcd'[i], ...v, readings: []}))};
+  const exp: Experiment = {id, name, variable: input.variable as Variable, caption: (input.caption ?? '').trim(), ...((input.comment ?? '').trim() ? {comment: input.comment!.trim()} : {}), createdAt: Date.now(), ...(input.auto ? {auto: true, script: input.script} : {}), variants: variants.map((v, i) => ({id: 'abcd'[i], ...v, readings: []}))};
   save(exp);
   return exp;
 }
