@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {defaults} from '../config';
-import {planCut} from './cleancut';
+import {cutFromRemovals, planCut, proposeCut} from './cleancut';
 
 const w = (text: string, startMs: number, endMs: number) => ({text, startMs, endMs});
 
@@ -74,4 +74,26 @@ test('a line abandoned a long way in, then started over, keeps only the last tak
     run('The company blames its loss on the recession and on the speech he gave that day. The company blames its loss on the recession and his speech.'),
     'The company blames its loss on the recession and his speech.',
   );
+});
+
+test('an approved cut that changes nothing is the automatic cut, and a restored retake comes back', () => {
+  const words = [
+    w('So', 0, 200), w('um', 250, 500), w('today', 600, 900), w('we', 950, 1100),
+    w('Here', 3000, 3200), w('is', 3250, 3350), w('the', 3400, 3500),
+    w('Here', 5000, 5200), w('is', 5250, 5350), w('the', 5400, 5500), w('trick.', 5550, 6000),
+  ];
+  const auto = planCut(words, defaults, 8000);
+  const proposal = proposeCut(words, defaults, 8000);
+  assert.deepEqual(proposal.remove.map((r) => r.why).filter((y) => y !== 'silence'), ['filler', 'retake']);
+  proposal.remove.forEach((r, i) => i && assert.ok(r.startMs >= proposal.remove[i - 1].endMs, 'removals overlap'));
+  const same = cutFromRemovals(words, proposal.remove, defaults, 8000);
+  assert.deepEqual(same.words.map((x) => x.text), auto.words.map((x) => x.text));
+  assert.ok(Math.abs(same.durationMs - auto.durationMs) < 40, `${same.durationMs} vs ${auto.durationMs}`);
+  // Keep the first take as well: its words are back, and the video is longer.
+  const kept = cutFromRemovals(words, proposal.remove.filter((r) => r.why !== 'retake'), defaults, 8000);
+  assert.deepEqual(kept.words.map((x) => x.text), ['So', 'today', 'we', 'Here', 'is', 'the', 'Here', 'is', 'the', 'trick.']);
+  assert.ok(kept.durationMs > same.durationMs);
+  // Cut a word by hand.
+  const less = cutFromRemovals(words, [...proposal.remove, {startMs: 600, endMs: 950}], defaults, 8000);
+  assert.deepEqual(less.words.map((x) => x.text), ['So', 'we', 'Here', 'is', 'the', 'trick.']);
 });

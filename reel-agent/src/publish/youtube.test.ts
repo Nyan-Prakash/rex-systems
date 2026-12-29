@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {authorizeUrl, descriptionProblem, errorMessage, LIMITS, titleProblem, watchUrl} from './youtube.ts';
+import {authorizeUrl, descriptionProblem, errorMessage, LIMITS, timeProblem, titleProblem, watchUrl} from './youtube.ts';
 
 test('an ordinary title and description are fine', () => {
   assert.equal(titleProblem('The gold mine with no gold'), null);
@@ -30,6 +30,7 @@ test('the sign-in link asks for a lasting sign-in, to upload, and comes back to 
   assert.equal(u.searchParams.get('access_type'), 'offline');
   assert.equal(u.searchParams.get('prompt'), 'consent');
   assert.match(u.searchParams.get('scope')!, /youtube\.upload/);
+  assert.ok(u.searchParams.get('scope')!.split(' ').includes('https://www.googleapis.com/auth/youtube'));
   assert.equal(u.searchParams.get('state'), 'xyz');
 });
 
@@ -41,4 +42,12 @@ test("Google's two kinds of error both come out as its own words", () => {
 
 test('a posted video is linked as a Short', () => {
   assert.equal(watchUrl('dQw4'), 'https://www.youtube.com/shorts/dQw4');
+});
+
+test('a publish time is from 15 minutes to a year ahead, never past', () => {
+  const now = Date.now(), min = 60_000;
+  assert.equal(timeProblem(now + 16 * min, now), null);
+  assert.match(timeProblem(now - min, now)!, /15 minutes/);
+  assert.match(timeProblem(now + 366 * 24 * 60 * min, now)!, /year/);
+  assert.match(timeProblem(NaN, now)!, /Choose/);
 });

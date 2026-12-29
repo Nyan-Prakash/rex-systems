@@ -15,8 +15,10 @@ const AUTH = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN = 'https://oauth2.googleapis.com/token';
 const API = 'https://www.googleapis.com/youtube/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/youtube/v3/videos';
-/** Uploading, and reading back the channel's name and what became of the upload. */
-const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly'];
+/** Changing a video that is already up, which is what moving or cancelling its publish time is. */
+const MANAGE = 'https://www.googleapis.com/auth/youtube';
+/** Uploading, reading back the channel's name and what became of the upload, and changing it. */
+const SCOPES = ['https://www.googleapis.com/auth/youtube.upload', 'https://www.googleapis.com/auth/youtube.readonly', MANAGE];
 
 export const LIMITS = {titleChars: 100, descriptionBytes: 5000};
 export const PRIVACY = ['public', 'unlisted', 'private'] as const;
@@ -29,7 +31,7 @@ const accountFile = path.join(secretsDir, 'youtube.json');
 /** Where failed requests are written, one JSON object a line. Never a token. */
 export const logFile = path.join(root, '.cache', 'youtube.log');
 
-type Account = {refreshToken: string; accessToken: string; expiresAt: number; channelId: string; channelTitle: string};
+type Account = {refreshToken: string; accessToken: string; expiresAt: number; channelId: string; channelTitle: string; /** What the creator allowed. Missing on a sign-in from before it was kept. */ scope?: string};
 
 export function config() {
   const env = (k: string) => process.env[k]?.trim() ?? '';
@@ -54,6 +56,14 @@ export function descriptionProblem(description: string): string | null {
   const bytes = Buffer.byteLength(description);
   if (bytes > LIMITS.descriptionBytes) return `The description is ${bytes} bytes. YouTube allows ${LIMITS.descriptionBytes}.`;
   if (/[<>]/.test(description)) return 'YouTube does not allow < or > in a description.';
+  return null;
+}
+
+/** Why a video cannot be set to go public then, or null if it can. A time already past would make it public at once. */
+export function timeProblem(at: unknown, now = Date.now()): string | null {
+  if (typeof at !== 'number' || !Number.isFinite(at)) return 'Choose a date and a time.';
+  if (at < now + 15 * 60_000) return 'Choose a time at least 15 minutes from now, so the video is up and processed by then.';
+  if (at > now + 365 * 24 * 3_600_000) return 'Choose a time within the next year.';
   return null;
 }
 
@@ -114,8 +124,12 @@ function writeAccount(a: Account) {
 /** What the UI needs to know. Never includes a token. */
 export function status() {
   const c = config(), a = readAccount();
-  return {canConnect: !!(c.clientId && c.clientSecret), redirectUri: c.redirectUri, connected: !!a, channel: a?.channelTitle ?? null};
+  return {canConnect: !!(c.clientId && c.clientSecret), redirectUri: c.redirectUri, connected: !!a, channel: a?.channelTitle ?? null, canManage: canManage()};
 }
+
+/** Whether the sign-in allows changing videos that are already up. One from before the app asked for that does not. */
+export const canManage = () => (readAccount()?.scope ?? '').split(' ').includes(MANAGE);
+export const SIGN_IN_AGAIN = 'Sign in to YouTube again first, and tick every box Google shows. The app needs that to change a video that is already on YouTube.';
 
 export function authorizeUrl(state: string) {
   const c = config();
@@ -132,7 +146,7 @@ export async function connectWithCode(code: string) {
   const {data: ch} = await call(`${API}/channels?${new URLSearchParams({part: 'snippet', mine: 'true'})}`, {headers: {authorization: `Bearer ${t.access_token}`}});
   const channel = ch.items?.[0];
   if (!channel) throw new Error('This Google account has no YouTube channel. Create one at youtube.com, then connect again.');
-  const a: Account = {refreshToken: t.refresh_token, accessToken: t.access_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000, channelId: channel.id, channelTitle: channel.snippet?.title ?? 'your channel'};
+  const a: Account = {refreshToken: t.refresh_token, accessToken: t.access_token, expiresAt: Date.now() + (t.expires_in ?? 3600) * 1000, channelId: channel.id, channelTitle: channel.snippet?.title ?? 'your channel', scope: String(t.scope)};
   writeAccount(a);
   return a;
 }
@@ -164,18 +178,21 @@ async function accessToken(): Promise<{token: string; account: Account}> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export type PublishResult = {videoId: string; url: string; channel: string; privacy: Privacy; note?: string};
+export type PublishResult = {videoId: string; url: string; channel: string; privacy: Privacy; publishAt?: number; note?: string};
 
 /**
  * Upload one video. With privacy 'public' it can be watched as soon as YouTube has processed it.
+ * With `publishAt` it is uploaded as private, and YouTube itself makes it public at that time.
  *
  * YouTube can keep an upload private whatever was asked for (it has done so for Google Cloud
  * projects it has not audited). That is read back and reported in `note`, not hidden.
  */
-export async function publishVideo(opts: {file: string; title: string; description: string; privacy: Privacy; onStage?: (stage: Stage) => void}): Promise<PublishResult> {
+export async function publishVideo(opts: {file: string; title: string; description: string; privacy: Privacy; publishAt?: number; onStage?: (stage: Stage) => void}): Promise<PublishResult> {
   const problem = titleProblem(opts.title) ?? descriptionProblem(opts.description);
   if (problem) throw new Error(problem);
   const {token, account} = await accessToken();
+  // YouTube takes a publish time only for a private video.
+  const asked: Privacy = opts.publishAt ? 'private' : opts.privacy;
   const size = statSync(opts.file).size;
   const auth = {authorization: `Bearer ${token}`};
 
@@ -186,7 +203,7 @@ export async function publishVideo(opts: {file: string; title: string; descripti
     headers: {...auth, 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': 'video/mp4', 'x-upload-content-length': String(size)},
     body: JSON.stringify({
       snippet: {title: opts.title.trim(), description: opts.description, categoryId: '22'},
-      status: {privacyStatus: opts.privacy, selfDeclaredMadeForKids: false},
+      status: {privacyStatus: asked, ...(opts.publishAt ? {publishAt: new Date(opts.publishAt).toISOString()} : {}), selfDeclaredMadeForKids: false},
     }),
   });
   const target = session.headers.get('location');
@@ -202,14 +219,60 @@ export async function publishVideo(opts: {file: string; title: string; descripti
     await sleep(5000);
     const seen = await call(`${API}/videos?${new URLSearchParams({part: 'status', id: videoId})}`, {headers: auth}).then((r) => r.data.items?.[0]?.status, () => null);
     if (seen) state = seen;
-    if (state.privacyStatus !== opts.privacy) break;
+    if (state.privacyStatus !== asked) break;
   }
   if (state.uploadStatus === 'rejected' || state.uploadStatus === 'failed') {
     logFailure('videos/' + videoId, {state});
     throw new Error(`YouTube ${state.uploadStatus === 'rejected' ? 'rejected' : 'could not process'} the video${state.rejectionReason || state.failureReason ? ` (${state.rejectionReason ?? state.failureReason})` : ''}. It is in YouTube Studio, where it can be deleted.`);
   }
-  const privacy = (PRIVACY as readonly string[]).includes(state.privacyStatus) ? (state.privacyStatus as Privacy) : opts.privacy;
+  const privacy = (PRIVACY as readonly string[]).includes(state.privacyStatus) ? (state.privacyStatus as Privacy) : asked;
+  if (opts.publishAt && privacy === 'private') {
+    const publishAt = Date.parse(state.publishAt ?? '');
+    const kept = Number.isFinite(publishAt);
+    if (!kept) logFailure('videos/' + videoId, {askedFor: opts.publishAt, state});
+    return {videoId, url: watchUrl(videoId), channel: account.channelTitle, privacy, ...(kept ? {publishAt} : {note: 'The video was uploaded as private, but YouTube did not keep the publish time. Set it in YouTube Studio.'})};
+  }
   const note = privacy !== opts.privacy ? `You asked for ${opts.privacy}, but YouTube has it as ${privacy}. YouTube does this to uploads from a Google Cloud project it has not audited. Try setting it to ${opts.privacy} in YouTube Studio; if Studio shows it as locked, the README says what to do.` : undefined;
   if (note) logFailure('videos/' + videoId, {asked: opts.privacy, state});
   return {videoId, url: watchUrl(videoId), channel: account.channelTitle, privacy, note};
+}
+
+/** How an uploaded video stands on YouTube now, or null if it is no longer there. */
+export async function look(videoId: string): Promise<{privacy: Privacy; publishAt?: number} | null> {
+  const {token} = await accessToken();
+  const {data} = await call(`${API}/videos?${new URLSearchParams({part: 'status', id: videoId})}`, {headers: {authorization: `Bearer ${token}`}});
+  const s = data.items?.[0]?.status;
+  if (!s) return null;
+  const at = Date.parse(s.publishAt ?? '');
+  return {privacy: s.privacyStatus, ...(Number.isFinite(at) ? {publishAt: at} : {})};
+}
+
+/**
+ * Change a video that is up but not public yet: its words, who can see it, or when it goes public.
+ * Without `publishAt` it has no publish time any more, which is how a schedule is cancelled.
+ *
+ * YouTube resets whatever an update leaves out, so what is there now is read first and sent back.
+ */
+export async function change(videoId: string, to: {title?: string; description?: string; privacy?: Privacy; publishAt?: number}): Promise<PublishResult> {
+  if (!canManage()) throw new Error(SIGN_IN_AGAIN);
+  const {token, account} = await accessToken();
+  const headers = {authorization: `Bearer ${token}`, 'content-type': 'application/json; charset=UTF-8'};
+  const now = (await call(`${API}/videos?${new URLSearchParams({part: 'snippet,status', id: videoId})}`, {headers})).data.items?.[0];
+  if (!now) throw new Error('This video is no longer on YouTube.');
+  if (now.status?.privacyStatus !== 'private') throw new Error('This video is already public on YouTube.');
+  const pick = (from: any, keys: string[]) => Object.fromEntries(keys.filter((k) => from?.[k] !== undefined).map((k) => [k, from[k]]));
+  const words = to.title !== undefined || to.description !== undefined;
+  const privacy: Privacy = to.publishAt ? 'private' : (to.privacy ?? 'private');
+  const {data} = await call(`${API}/videos?${new URLSearchParams({part: words ? 'snippet,status' : 'status'})}`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({
+      id: videoId,
+      status: {...pick(now.status, ['embeddable', 'license', 'publicStatsViewable', 'selfDeclaredMadeForKids', 'containsSyntheticMedia']), privacyStatus: privacy, ...(to.publishAt ? {publishAt: new Date(to.publishAt).toISOString()} : {})},
+      ...(words ? {snippet: {...pick(now.snippet, ['title', 'description', 'tags', 'categoryId', 'defaultLanguage', 'defaultAudioLanguage']), ...(to.title !== undefined ? {title: to.title.trim()} : {}), ...(to.description !== undefined ? {description: to.description} : {})}} : {}),
+    }),
+  });
+  const at = Date.parse(data.status?.publishAt ?? '');
+  if (to.publishAt ? !Number.isFinite(at) : Number.isFinite(at)) throw new Error('YouTube did not take the change. Change it in YouTube Studio.');
+  return {videoId, url: watchUrl(videoId), channel: account.channelTitle, privacy: data.status?.privacyStatus ?? privacy, ...(to.publishAt ? {publishAt: at} : {})};
 }

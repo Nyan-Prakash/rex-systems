@@ -31,6 +31,15 @@
         "reel-agent/src/server/index.ts"
       ],
       "port": 4331
+    },
+    {
+      "name": "music-quiz",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "--experimental-strip-types",
+        "reel-agent/src/quiz/server.ts"
+      ],
+      "port": 4340
     }
   ]
 }

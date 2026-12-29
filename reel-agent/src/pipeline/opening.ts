@@ -17,6 +17,7 @@ const upTo = (n: number) => z.string().trim().max(n).default('');
 const hit = z.number().int();
 /** What Claude writes for each template: its blanks, and the numbers of the words its moments land on. */
 const BLANKS = {
+  slam: z.object({first: short(9), line: upTo(14), stamp: upTo(8), lead: upTo(16), value: short(7), firstAt: hit, lineAt: hit, turnAt: hit.nullish(), stampAt: hit.nullish(), leadAt: hit, hit}),
   pile: z.object({value: short(7), line: upTo(20), second: hit, hit}),
   number: z.object({label: short(34), prefix: upTo(3), value: z.number().positive(), suffix: upTo(3), unit: upTo(12), stamp: upTo(10), after: z.object({value: z.number().positive(), label: upTo(34), note: upTo(26)}).nullish().transform((a) => a ?? undefined), hit}),
   blackout: z.object({left: upTo(22), right: upTo(18), text: short(130), hidden: short(20), hit}),
@@ -40,7 +41,7 @@ function openingEnd(words: Word[]): number {
   return Math.round(Math.min(6500, Math.max(3800, (last?.endMs ?? 4500) + 900)));
 }
 
-const prompt = (script: {facts?: {claim: string; status?: string}[]; corrections?: string; idea?: {title?: string; story?: string}}, heard: Word[], learned?: string, only?: OpeningKind[], must?: OpeningKind) => `You are designing the first seconds of a short vertical video. The speaker says the opening line below. Above their head an animation plays, timed to their words. There are eight animation templates. Say how well each fits THIS story, then fill in the three that fit best. Reply with one JSON object and nothing else.
+const prompt = (script: {facts?: {claim: string; status?: string}[]; corrections?: string; idea?: {title?: string; story?: string}}, heard: Word[], learned?: string, only?: OpeningKind[], must?: OpeningKind) => `You are designing the first seconds of a short vertical video. The speaker says the opening line below. Above their head an animation plays, timed to their words. There are nine animation templates. Say how well each fits THIS story, then fill in the three that fit best. Reply with one JSON object and nothing else.
 
 The opening as it was said, each word with its number:
 ${heard.map((w, i) => `${i}:${w.text}`).join(' ')}
@@ -60,6 +61,7 @@ Rules:
 ${must ? `- This take has a photo of its subject, so "${must}" is always one of the three you fill in, whatever its fit.\n` : ''}${only ? `- This video's style can only draw these templates, so choose among them alone: ${only.join(', ')}.\n` : ''}${learned ? `- What earlier tests on this account showed (a template that keeps winning breaks a tie; one that keeps losing needs a clearly better fit): ${learned}` : ''}
 
 The templates, by group:
+- slam (group clash): for an opening line that sets one thing against another: a sum and what was paid, a promise and what was there, a claim and the truth. The speaker is thrown into the frame; the first thing is thrown down large as it is said, with a line under it; on the turn of the sentence the camera goes to the speaker's face and one word is stamped over their head; then a few words lead in and the second thing takes the whole frame on "hit". {"kind":"slam","first":"the first figure or thing, as said, max 9 chars, e.g. $40,000 or 2,500 SHOPS","line":"what it is, max 14 chars, e.g. in prizes","stamp":"one word for the turn, max 8 chars, e.g. WINNER or SOLD OUT; empty if the sentence has no turn before its last words","lead":"two or three words that lead to the last figure, max 16 chars, e.g. They only got","value":"the figure or word the line ends on, written short, max 7 chars, e.g. $20 or BRICKS","firstAt":0,"lineAt":0,"turnAt":0,"stampAt":0,"leadAt":0,"hit":0}  (each "...At" is the number of the word that piece lands on, in order: "firstAt" the word that says the first thing, "lineAt" a word after it, "turnAt" the first word of the turn such as "and" or "but", "stampAt" the word the stamp says or stands for, "leadAt" the first of the words that lead to the end; "turnAt" and "stampAt" are null when "stamp" is empty)
 - pile (group photo): a photo of the story's subject lands, the page that proves the opening line is thrown down over its corner and its key words are marked, then on "hit" one figure is stamped over both. The photo and the page are found for you; you write only the figure. {"kind":"pile","value":"the figure the opening line turns on, written short, max 7 chars, e.g. $82M or 96% or 9 MONTHS","line":"what the figure is or what became of it, max 20 chars, e.g. They got it anyway","second":0,"hit":0}  ("second" is the word on which the proof is thrown down, a few words in)
 - number (group number): one big number races up, then on "hit" it is smashed and stamped. {"kind":"number","label":"what the number is, max 34 chars","prefix":"£ or $ or empty","value":500,"suffix":"% or empty","unit":"million, or empty","stamp":"one word stamped on it at hit, max 10 chars, e.g. GONE or FAKE; empty if the number is not something lost or false","after":{"value":50,"label":"what the smaller figure is, max 34 chars","note":"what that makes it, max 26 chars, e.g. A tenth of the offer"},"hit":0}  ("after" only when the script itself gives a second figure, in the same unit and with the same prefix, that the first came down to; otherwise null)
 - countdown (group number): a counter runs from one number to another and stops dead on "hit": seconds, days, years, a price falling. {"kind":"countdown","label":"what is counted, max 34 chars","from":10,"to":0,"unit":"max 8 chars, e.g. SEC, DAYS; empty for years","after":"what it came to, max 26 chars","hit":0}
@@ -70,7 +72,7 @@ The templates, by group:
 - stack (group arc): blocks stack up while the rise is described and topple on "hit". For a rise and a fall. {"kind":"stack","label":"what was built, max 34 chars","top":"the height of it, max 16 chars, e.g. 2,500 stores","after":"what was left, max 16 chars","hit":0}
 
 Reply in this shape:
-{"fit": {"pile": 0, "number": 0, "countdown": 0, "blackout": 0, "versus": 0, "casefile": 0, "map": 0, "stack": 0}, "openings": [ {...}, {...}, {...} ]}`;
+{"fit": {"slam": 0, "pile": 0, "number": 0, "countdown": 0, "blackout": 0, "versus": 0, "casefile": 0, "map": 0, "stack": 0}, "openings": [ {...}, {...}, {...} ]}`;
 
 /** The openings for a take, written once: they are kept beside the run so every version of it is cut from the same ones. */
 export function writeOpenings(file: string, scriptFile: string | undefined, words: Word[], learned?: string, only?: OpeningKind[], must?: OpeningKind): Openings {
@@ -82,7 +84,8 @@ export function writeOpenings(file: string, scriptFile: string | undefined, word
   const endMs = openingEnd(words);
   const out: Openings = {endMs, picked: [], made: {}};
   if (scriptFile && existsSync(scriptFile)) {
-    const heard = words.filter((w) => w.startMs < endMs - 500);
+    // The words are listed a little past where the other openings end, for the one that follows the line to its last word.
+    const heard = words.filter((w) => w.startMs < endMs + 1200);
     const r = reply.parse(askClaude(prompt(JSON.parse(readFileSync(scriptFile, 'utf8')), heard, learned, only, must)));
     out.fit = r.fit;
     const at = (i: number) => heard[Math.max(0, Math.min(heard.length - 1, i))].startMs;
@@ -94,6 +97,18 @@ export function writeOpenings(file: string, scriptFile: string | undefined, word
       // An opening whose blanks came back wrong is left out; the others stand.
       const b = BLANKS[raw.kind].safeParse(raw);
       if (!b.success) continue;
+      if (raw.kind === 'slam') {
+        // This one follows the line word for word to its last, so it runs as long as the line does: its figure lands
+        // on the word itself, however late that is said.
+        const d = b.data as z.infer<typeof BLANKS.slam>;
+        const said = heard[Math.max(0, Math.min(heard.length - 1, d.hit))];
+        const hitMs = Math.max(1500, said.startMs);
+        const turn = d.stamp && d.turnAt != null && d.stampAt != null;
+        out.made.slam = {kind: 'slam', endMs: Math.round(Math.min(8500, Math.max(endMs, hitMs + 1100))), hitMs, firstMs: at(d.firstAt), lineMs: at(d.lineAt), ...(turn ? {turnMs: at(d.turnAt!), stampMs: at(d.stampAt!)} : {}), leadMs: at(d.leadAt), first: d.first, line: d.line, stamp: turn ? d.stamp : '', lead: d.lead, value: d.value};
+        out.picked.push('slam');
+        groups.add(OPENING_GROUP.slam);
+        continue;
+      }
       const {hit: h, second, ...blanks} = b.data as {hit: number; second?: number} & Record<string, unknown>;
       // The pile's photo and page are files of the run, put in when the take is put together.
       out.made[raw.kind] = {kind: raw.kind, endMs, hitMs: land(h), ...(second == null ? {} : {secondMs: Math.min(at(second), land(h) - 300)}), ...blanks} as Opening;

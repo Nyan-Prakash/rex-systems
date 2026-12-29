@@ -14,6 +14,11 @@ reel-agent/runs/
 reel-agent/.trash/
 reel-agent/.backups/
 reel-agent/take1-*
+reel-agent/style-mocks/**/*.mp4
+reel-agent/style-mocks/**/*.webm
+reel-agent/style-mocks/**/*.png
+reel-agent/style-mocks/**/*.jpg
+reel-agent/style-mocks/**/*.wav
 
 # Your own content and app state, kept off the public repo
 reel-agent/autopilot.json

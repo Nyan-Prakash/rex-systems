@@ -1,8 +1,9 @@
 import type {Insert, Opening, ReelProps, Scene} from '../types';
 
 /**
- * The blueprint style's plan. The whole story is laid out once on one big sheet of paper: each scene's card has a
- * place on it (a stop), a ruled line joins each stop to the next, and a camera travels along the lines. At the end
+ * The blueprint style's plan. The whole story is laid out once on one big sheet of paper: each section of it has a
+ * place on the sheet (a stop), where its scenes' cards are laid one on another, a ruled line joins each stop to the
+ * next, and a camera travels along the lines. At the end
  * it draws back until the whole sheet shows, with the story in a few words set large under it.
  *
  * Everything here is worked out from the timeline alone, with no browser, so the renderer and the sound cues
@@ -15,6 +16,8 @@ export const H = 1920;
 export const MARGIN = 60;
 export const TOP = 108;
 export const CARD_W = W - 2 * MARGIN;
+/** How many frames before its line a clip of footage starts to play: the camera is still on its way to it then. */
+export const CLIP_LEAD = 12;
 /** The height of the small ruled label across the top of a card, and the space under it. */
 export const LABEL_H = 53;
 export const LABEL_GAP = 26;
@@ -33,6 +36,8 @@ export const SWISS_EM = 0.52;
 /** How close the camera is when it first settles on a stop. It creeps closer while it stays. */
 const REST = 0.93;
 const CREEP = 0.045;
+/** A card laid on a stop the camera is already on starts to land this many frames before its own time, as a card the camera travels to starts to move. */
+export const LAND = 10;
 
 type Evidence = Extract<Insert, {type: 'evidence'}>;
 export type Box = {x: number; y: number; w: number; h: number};
@@ -45,6 +50,22 @@ export type Card =
   | {type: 'lines'; lines: string[]; size: number}
   | {type: 'opening'; opening: Opening};
 
+/** One card on a stop. A stop has its own, and each card laid on top of it while the camera stays there. */
+export type Layer = {
+  card: Card;
+  /** The scene it shows, or -1 for the opening or the title. */
+  scene: number;
+  /** The frames its line is said for. */
+  from: number;
+  to: number;
+  /** The frame its own moves are counted from: the stop's first card's is the frame the camera settles, a later card's a little into its line. */
+  at: number;
+  box: Box;
+  /** Whether the speaker stands in front of it. */
+  speaker: boolean;
+};
+
+/** A place on the sheet the camera stops at: a section of the story. `card`, `scene`, `box` and `speaker` are its first card's. */
 export type Stop = {
   card: Card;
   /** The scene it shows, or -1 for the opening or the title. */
@@ -63,6 +84,8 @@ export type Stop = {
   box: Box;
   /** Whether the speaker stands in front of it. */
   speaker: boolean;
+  /** Everything laid here, in the order it is said: the stop's own card, then each card put on top of it. */
+  layers: Layer[];
 };
 
 /** The thread from one stop to the next: pinned at a top corner of each, hanging slack between. It is run out a little ahead of the camera, so the camera is seen to follow it. */
@@ -97,6 +120,8 @@ export type Plan = {
   home?: {go: number; at: number};
   /** The thread from the last card back to the first, there from the first frame. */
   thread?: {d: string; a: [number, number]; b: [number, number]; c: [number, number]};
+  /** The opening that is thrown in, when the reel has it: the frames its pieces land on. The camera does not shake for it, and the speaker has moves of their own. */
+  slam?: ReturnType<typeof slamBeats>;
   /** The stretches the speaker is in shot for. */
   present: [from: number, to: number][];
   total: number;
@@ -194,8 +219,44 @@ function linesCard(lines: string[], room: number): {card: Card; h: number} {
   return {card: {type: 'lines', lines, size}, h: Math.round(lines.length * size * 0.92)};
 }
 
+/** How tall the opening that is thrown in stands: taller than the rest, since the speaker stands lower while it plays and it is set towards the middle of the frame. */
+export const SLAM_H = 760;
+/** How far the speaker stands down the frame while it plays, and how much bigger and higher they are in its close-up. */
+const SLAM_DROP = 120;
+const SLAM_CLOSE = 0.14;
+
+/**
+ * The frames the pieces of the opening that is thrown in land on, from the words they were timed to. Each needs room
+ * after the one before, so a piece said too soon lands a little late, and one with no room at all is left out:
+ * the photo, the print, and the close-up with its stamp can each go.
+ */
+export function slamBeats(o: Extract<Opening, {kind: 'slam'}>, fps: number) {
+  const f = (ms: number) => Math.round((ms / 1000) * fps);
+  const hit = Math.max(40, f(o.hitMs));
+  const end = Math.max(hit + 20, f(o.endMs));
+  const photo = o.photo ? 8 : undefined;
+  const first = Math.max(photo != null ? 16 : 8, Math.min(f(o.firstMs), hit - 30));
+  const words = o.lead.trim().split(/\s+/).filter(Boolean).slice(0, 3);
+  // The lead-in's words land one at a time, the last a breath before the figure.
+  const lead0 = Math.max(first + 14, Math.min(f(o.leadMs), hit - 6 - 5 * Math.max(0, words.length - 1)));
+  const gap = words.length > 1 ? Math.max(4, Math.min(11, Math.floor((hit - 6 - lead0) / (words.length - 1)))) : 0;
+  const lead = words.map((_, i) => Math.min(hit - 4, lead0 + i * gap));
+  const line = o.line.trim() && lead0 - first >= 24 ? Math.max(first + 10, Math.min(f(o.lineMs), lead0 - 12)) : undefined;
+  // The close-up needs a second to itself between the pile and the lead-in.
+  let turn: number | undefined, stamp: number | undefined;
+  if (o.stamp.trim() && o.turnMs != null && o.stampMs != null) {
+    const t = Math.max((line ?? first) + 14, f(o.turnMs));
+    if (lead0 - t >= 26) [turn, stamp] = [t, Math.max(t + 8, Math.min(f(o.stampMs), lead0 - 14))];
+  }
+  // The pile is whipped off as the close-up begins, or as the lead-in does.
+  const off = (turn ?? lead0) - 2;
+  const print = o.print && off - ((line ?? first) + 14) >= 10 ? (line ?? first) + 14 : undefined;
+  return {photo, first, line, print, turn, stamp, off, lead, words, hit, end};
+}
+
 /** How tall each opening stands. They are drawn to these heights in the renderer. */
 function openingCard(opening: Opening): {card: Card; h: number} {
+  if (opening.kind === 'slam') return {card: {type: 'opening', opening}, h: SLAM_H};
   const h = opening.kind === 'number' || opening.kind === 'countdown' ? 612 : opening.kind === 'versus' ? 560 : 612;
   return {card: {type: 'opening', opening}, h};
 }
@@ -229,13 +290,26 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
 
   // Each stop's place on a grid: across for what comes next, down for a fall, up for a rise. A row holds a few stops,
   // then the path turns back to the start of a new row, so the whole sheet stays near the shape of the frame.
-  const cols = made.length <= 4 ? 2 : 3;
+  // A scene that stays is given no place: its card is laid on the stop before it, and the camera does not move.
+  const places = made.filter((m, k) => k < 2 || m.move !== 'stay').length;
+  const cols = places <= 4 ? 2 : 3;
   const taken = new Set<string>();
   let [col, row, lowest] = [0, 0, 0];
-  const stops: Stop[] = made.map((m, k) => {
+  const stops: Stop[] = [];
+  const links: (string | undefined)[] = [];
+  made.forEach((m, k) => {
+    const from = k === 0 ? 0 : f(m.fromMs);
+    const room = (m.speaker ? HEAD : FLOOR) - TOP;
+    const down = TOP + Math.max(0, Math.round((room - m.h) / 2));
+    const here = stops[stops.length - 1];
+    // Nothing is laid on what the reel opens on, which has moves of its own and is taken off the sheet at the end.
+    if (m.move === 'stay' && stops.length > 1) {
+      here.layers.push({card: m.card, scene: m.scene, from, to: end, at: from + 6, box: {x: here.x + MARGIN, y: here.y + down, w: CARD_W, h: m.h}, speaker: m.speaker});
+      return;
+    }
     if (k > 0) {
       const free = (c: number, r: number) => c >= 0 && c < cols && !taken.has(`${c},${r}`);
-      const move = m.move ?? 'right';
+      const move = m.move === 'down' || m.move === 'up' ? m.move : 'right';
       if (move === 'down' && free(col, row + 1)) row += 1;
       else if (move === 'up' && free(col, row - 1)) row -= 1;
       else if (move !== 'down' && free(col + 1, row)) col += 1;
@@ -244,12 +318,18 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
     taken.add(`${col},${row}`);
     lowest = Math.max(lowest, row);
     const [x, y] = [col * GAP_X, row * GAP_Y];
-    const room = (m.speaker ? HEAD : FLOOR) - TOP;
-    const from = k === 0 ? 0 : f(m.fromMs);
-    return {card: m.card, scene: m.scene, from, to: end, go: 0, at: 0, cell: [col, row], x, y, box: {x: x + MARGIN, y: y + TOP + Math.max(0, Math.round((room - m.h) / 2)), w: CARD_W, h: m.h}, speaker: m.speaker};
+    const box = {x: x + MARGIN, y: y + down, w: CARD_W, h: m.h};
+    stops.push({card: m.card, scene: m.scene, from, to: end, go: 0, at: 0, cell: [col, row], x, y, box, speaker: m.speaker, layers: [{card: m.card, scene: m.scene, from, to: end, at: 0, box, speaker: m.speaker}]});
+    links.push(m.link);
   });
   stops.forEach((s, k) => {
     if (k + 1 < stops.length) s.to = stops[k + 1].from;
+    // The cards of a pile share a top edge, the highest any of them would have had alone, so each still fits above the speaker.
+    const top = Math.min(...s.layers.map((l) => l.box.y));
+    s.layers.forEach((l, j) => {
+      l.box.y = top;
+      l.to = s.layers[j + 1]?.from ?? s.to;
+    });
   });
   // The camera leaves a little before the next line is said and settles a little into it.
   stops.forEach((s, k) => {
@@ -258,7 +338,9 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
     // A longer way, back to the start of a new row, is given longer, so it is no faster than the rest.
     const longer = Math.min(1.6, Math.max(1, Math.hypot(s.x - before.x, s.y - before.y) / 2500));
     s.go = Math.max(before.at + 2, s.from - Math.round(Math.min(14 * longer, (before.to - before.from) * 0.3)));
-    s.at = Math.max(s.go + 12, s.from + Math.round(Math.min(28 * longer, (s.to - s.from) * 0.5)));
+    // It has settled by half way through the first card's own line, however long it then stays for the rest of the pile.
+    s.at = Math.max(s.go + 12, s.from + Math.round(Math.min(28 * longer, (s.layers[0].to - s.from) * 0.5)));
+    s.layers[0].at = s.at;
   });
 
   // Pins sit at the top corners of the frame the camera settles on, clear of the card.
@@ -270,7 +352,7 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
   };
   const lines: Line[] = stops.slice(1).map((b, i) => {
     const a = stops[i];
-    const link = made[i + 1].link?.trim();
+    const link = links[i + 1]?.trim();
     const size = link ? Math.round(Math.min(300, 900 / (Math.max(link.length, 3) * POSTER_EM))) : 0;
     const timing = {from: Math.max(a.at, b.go - 16), to: b.at - 12};
     if (a.cell[1] === b.cell[1]) {
@@ -300,7 +382,7 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
   if (mapScene >= 0 && stops.length) {
     // The whole sheet is fitted into the upper part of the frame, and the closing words are set under it, above the captions.
     const [x0, y0] = [Math.min(...stops.map((s) => s.box.x)), Math.min(...stops.map((s) => s.y + 20))];
-    const [x1, y1] = [Math.max(...stops.map((s) => s.box.x + s.box.w)), Math.max(...stops.map((s) => s.box.y + s.box.h))];
+    const [x1, y1] = [Math.max(...stops.map((s) => s.box.x + s.box.w)), Math.max(...stops.flatMap((s) => s.layers.map((l) => l.box.y + l.box.h)))];
     const z = Math.min(0.34, 940 / (x1 - x0), 860 / (y1 - y0));
     const [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2 + (H / 2 - 580) / z];
     const words = headlineLines(closing).map((l) => l.toUpperCase());
@@ -322,7 +404,32 @@ export function plan(props: Pick<ReelProps, 'scenes' | 'fps' | 'durationMs' | 'h
   // The way home needs the last look to have been held a moment first.
   const home = map && total - map.at >= 30 ? {go: total - 20, at: total - 1} : undefined;
   const thread = home && stops.length > 1 ? hang(pinL(stops[stops.length - 1]), pinL(stops[0]), 0, -120) : undefined;
-  return {stops, lines, map, hit, shrink, peek, home, thread, present, total};}
+  const slam = o?.kind === 'slam' ? slamBeats(o, props.fps) : undefined;
+  return {stops, lines, map, hit: slam?.hit ?? hit, shrink, peek, home, thread, slam, present, total};
+}
+
+/**
+ * How a card of a pile lies at a frame, or nothing if it is not on the sheet then. `land` runs from 0 to 1 as it is
+ * thrown down (a stop's own card is simply there). `under` is how many prints lie on top of it, growing as each
+ * lands. `gone` runs to 1 as the pile is cleared away: type is drawn straight on the paper, so it cannot lie on
+ * prints, nor they on it; whichever comes next takes the place of what was there.
+ */
+export function laid(layers: Layer[], j: number, frame: number): {land: number; under: number; gone: number} | null {
+  const start = (n: number) => layers[n].at - LAND;
+  if (j > 0 && frame < start(j)) return null;
+  const print = (n: number) => layers[n].card.type === 'evidence';
+  let [under, gone] = [0, 0];
+  for (let n = j + 1; n < layers.length && frame >= start(n) - 6; n++) {
+    if (print(j) && print(n)) under += clamp01((frame - start(n)) / 10);
+    else {
+      gone = clamp01((frame - start(n) + 6) / 8);
+      break;
+    }
+  }
+  // A print more than two down is out of sight.
+  if (gone >= 1 || under >= 3) return null;
+  return {land: j === 0 ? 1 : clamp01((frame - start(j)) / 9), under, gone};
+}
 
 /** Where the camera is at a frame: the middle of what it sees, on the sheet, and how close it is. */
 export function poseAt(p: Plan, frame: number): Pose {
@@ -365,8 +472,14 @@ export function poseAt(p: Plan, frame: number): Pose {
     z += (p.map.z * 1.04 - z) * w;
   }
   // The first card is stamped onto the sheet, and the camera takes the blow; it takes the opening's big moment too.
-  if (frame >= 5 && frame < 12) y += 14 * (1 - (frame - 5) / 7) * Math.cos((frame - 5) * 1.9);
-  if (p.hit != null && frame >= p.hit && frame < p.hit + 24) {
+  if (p.slam) {
+    // The opening that is thrown in is never shaken: the camera only closes a little on each figure, and slides
+    // aside and back around the close-up.
+    const kick = (at: number, size: number, len: number) => (frame >= at ? size * (1 - outCubic(clamp01((frame - at) / len))) : 0);
+    z *= 1 + kick(p.slam.first, 0.05, 12) + kick(p.slam.hit, 0.08, 14) + (p.slam.stamp != null ? kick(p.slam.stamp, 0.04, 12) : 0);
+    if (p.slam.turn != null) x += kick(p.slam.turn, 110, 7) - kick(p.slam.lead[0] ?? p.slam.hit, 110, 7);
+  } else if (frame >= 5 && frame < 12) y += 14 * (1 - (frame - 5) / 7) * Math.cos((frame - 5) * 1.9);
+  if (!p.slam && p.hit != null && frame >= p.hit && frame < p.hit + 24) {
     const jolt = Math.max(0, 1 - (frame - p.hit) / 11);
     x += (rnd(Math.round(frame)) - 0.5) * 34 * jolt;
     y += (rnd(Math.round(frame) + 50) - 0.5) * 26 * jolt;
@@ -416,6 +529,20 @@ export function speakerAt(p: Plan, frame: number): {away: number; back: number; 
     }
     here = Math.max(here, leaves ? Math.min(rise, fall >= 1 ? 0 : 1) : Math.min(rise, 1 - fall));
   });
+  if (p.slam && p.present[0]?.[0] <= 0) {
+    // The opening that is thrown in: they are thrown in themselves, from far too close, and stand a little lower
+    // than usual while it plays so the middle of the frame is free. For the turn they come up into a close-up, and
+    // they step back as the lead-in lands. Nothing shakes: on the figure they only come a touch closer.
+    const b = p.slam;
+    const thrown = 1 - outExpo(clamp01(frame / 5));
+    const low = outExpo(clamp01((frame - b.first) / 5)) * (1 - inOut(clamp01((frame - b.end + 4) / 16)));
+    const close = b.turn != null ? outExpo(clamp01((frame - b.turn) / 6)) * (1 - outExpo(clamp01((frame - (b.lead[0] ?? b.hit)) / 6))) : 0;
+    s += 0.8 * thrown + SLAM_CLOSE * close + 0.05 * key(frame, [[b.hit, 0], [b.hit + 3, 1], [b.hit + 16, 0]]);
+    // They are scaled from their feet, so growing lifts the head: these keep it where it is wanted.
+    y += 525 * thrown + SLAM_DROP * low * (1 - close) - 34 * close;
+    rot += -5 * thrown + 1.5 * close;
+    return {away: 1 - here, back, x, y, s, rot};
+  }
   // Their own moves in the hook, on top of the camera's. They slide in from the side as the first card lands;
   if (p.present[0]?.[0] <= 0 && frame < 20) {
     x += key(frame, [[2, 1250], [13, -38], [20, 0]]);

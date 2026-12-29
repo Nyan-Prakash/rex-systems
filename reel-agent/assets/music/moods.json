@@ -1,0 +1,11 @@
+{
+  "dark-beat-1.mp3": ["dark"],
+  "dark-beat-2.mp3": ["dark"],
+  "heist-funk-1.mp3": ["caper"],
+  "heist-funk-2.mp3": ["caper"],
+  "piano-beat-1.mp3": ["stakes"],
+  "piano-beat-2.mp3": ["stakes", "mischief"],
+  "piano-beat-3.mp3": ["stakes", "dark"],
+  "plucked-hiphop-1.mp3": ["mischief"],
+  "plucked-hiphop-2.mp3": ["mischief"]
+}

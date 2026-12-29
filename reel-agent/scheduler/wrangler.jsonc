@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rex-scheduler",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Every minute: 1,440 of the 100,000 runs a day the free plan allows.
+  "triggers": {"crons": ["* * * * *"]},
+  "r2_buckets": [{"binding": "BUCKET", "bucket_name": "rex-scheduler"}],
+  "observability": {"enabled": true}
+}

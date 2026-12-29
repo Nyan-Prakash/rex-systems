@@ -15,7 +15,7 @@ const draftSchema = z.object({
       insert: insertSchema,
       emphasis: z.array(z.number().int()).default([]),
       /** Blueprint style: which way the camera travels to reach this scene, and a figure set beside the line it follows. */
-      move: z.enum(['right', 'down', 'up']).optional(),
+      move: z.enum(['right', 'down', 'up', 'stay']).optional(),
       link: z.string().optional(),
     }),
   ),
@@ -63,8 +63,9 @@ Transcript:
 ${listing}`;
 }
 
-export function askClaude(text: string): unknown {
-  const r = spawnSync('claude', ['-p', '--output-format', 'text'], {
+export function askClaude(text: string, opts: {look?: boolean} = {}): unknown {
+  // `look` lets it open the pictures the question names, and nothing else.
+  const r = spawnSync('claude', ['-p', '--output-format', 'text', ...(opts.look ? ['--permission-mode', 'dontAsk', '--allowedTools', 'Read'] : [])], {
     input: text,
     encoding: 'utf8',
     timeout: 900_000,

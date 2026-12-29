@@ -21,6 +21,10 @@ export const insertSchema = z.discriminatedUnion('type', [
    * marked words under bars that slide off (a secret, a cover-up), 'focus' pushes in on them and dims the rest
    * (the document the story turns on), 'scroll' reads down a tall capture from its headline to `scrollTo`,
    * the passage's place as a share of the image height. `stack` leaves the evidence shown before it lying underneath.
+   *
+   * `clip` is a short silent video under the run's public folder, played in the print's place from when the camera
+   * reaches it and repeated while it is in shot: footage of the thing itself, such as an advertisement or a news report.
+   * `src` is then a still from it, shown until it starts, and `aspect` is the clip's own. A clip takes no marks.
    */
   z.object({
     type: z.literal('evidence'),
@@ -32,6 +36,7 @@ export const insertSchema = z.discriminatedUnion('type', [
     treatment: z.enum(['redact', 'focus', 'scroll']).optional(),
     scrollTo: z.number().optional(),
     stack: z.boolean().optional(),
+    clip: z.string().optional(),
   }),
   /** A quotation drawn as a typed card, for when there is no image of the source. Archive style only. */
   z.object({type: z.literal('quote'), text: z.string(), source: z.string()}),
@@ -49,9 +54,10 @@ export const sceneSchema = z.object({
   line: z.string(),
   /**
    * Blueprint style only: which way the camera travels over the sheet to reach this scene, chosen for what the line
-   * means. 'right' is the next thing in the story, 'down' a fall, 'up' a rise. Without one it travels right.
+   * means. 'right' is the next thing in the story, 'down' a fall, 'up' a rise. Without one it travels right. With 'stay'
+   * it does not travel: the insert is laid on top of the one before, where the camera already is.
    */
-  move: z.enum(['right', 'down', 'up']).optional(),
+  move: z.enum(['right', 'down', 'up', 'stay']).optional(),
   /** Blueprint style only: a short figure set beside the line the camera follows into this scene, such as "−90%". */
   link: z.string().optional(),
 });
@@ -96,6 +102,28 @@ export const openingSchema = z.discriminatedUnion('kind', [
     line: z.string().default(''),
     photo: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default('')}),
     page: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default(''), marks: z.array(z.array(z.number()).length(4)).default([]), dark: z.boolean().optional()}).optional(),
+  }),
+  // The speaker is thrown into the frame, then each piece of the line is thrown down as it is said: a photo of the
+  // subject, the first figure over it, a line under that, a print of the first evidence. On the turn the pile is
+  // whipped away and the camera goes to the speaker's face, with a word stamped over their head; then the lead-in
+  // lands a word at a time and the figure the line turns on takes the frame. `photo` and `print` are files under the
+  // run's public folder. Without `stamp` there is no close-up. Blueprint style only.
+  z.object({
+    kind: z.literal('slam'),
+    endMs: z.number(),
+    hitMs: z.number(),
+    firstMs: z.number(),
+    lineMs: z.number(),
+    turnMs: z.number().optional(),
+    stampMs: z.number().optional(),
+    leadMs: z.number(),
+    first: z.string(),
+    line: z.string().default(''),
+    stamp: z.string().default(''),
+    lead: z.string().default(''),
+    value: z.string(),
+    photo: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default('')}).optional(),
+    print: z.object({src: z.string(), aspect: z.number().positive(), credit: z.string().default(''), clip: z.string().optional()}).optional(),
   }),
   // A question with three answers; on the word two are struck out.
   z.object({kind: z.literal('quiz'), endMs: z.number(), hitMs: z.number(), question: z.string(), options: z.array(z.string()).length(3), answer: z.number().int().min(0).max(2)}),

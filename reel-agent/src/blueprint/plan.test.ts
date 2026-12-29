@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Scene} from '../types';
-import {GAP_X, GAP_Y, H, headlineLines, plan, poseAt, speakerAt, W} from './plan';
+import {GAP_X, GAP_Y, H, headlineLines, laid, plan, poseAt, speakerAt, W} from './plan';
 
 const scene = (i: number, extra: Partial<Scene> = {}): Scene => ({startMs: i * 3000, endMs: (i + 1) * 3000, layout: 'cutout_over', insert: {type: 'stat', value: `${i}`, label: 'things'}, emphasisMs: [], line: '', ...extra});
 const reel = (scenes: Scene[], extra = {}) => ({scenes, fps: 30, durationMs: scenes[scenes.length - 1].endMs, ...extra});
@@ -65,6 +65,34 @@ test('an opening is the first stop, and the scenes said under it wait for it to 
   // The first scene is over before the opening is; the second has a second left, and starts when the opening ends.
   assert.deepEqual(p.stops.map((s) => s.scene), [-1, 1, 2]);
   assert.equal(p.stops[1].from, 150);
+});
+
+test('a scene that stays is laid on the stop before it, and the camera does not move for it', () => {
+  const print = (i: number, extra: Partial<Scene> = {}) => scene(i, {insert: {type: 'evidence', src: `e${i}.png`, credit: 'A source', aspect: 1.4}, ...extra});
+  const p = plan(reel([scene(0), print(1), print(2, {move: 'stay'}), print(3, {move: 'stay'}), scene(4, {move: 'stay'}), print(5, {move: 'down', link: '-90%'}), print(6, {move: 'stay'})]));
+  assert.deepEqual(p.stops.map((s) => s.layers.map((l) => l.scene)), [[0], [1, 2, 3, 4], [5, 6]]);
+  assert.equal(p.lines.length, 2);
+  assert.equal(p.lines[1].label?.text, '-90%');
+  const pile = p.stops[1];
+  assert.deepEqual([pile.to, p.stops[2].from], [450, 450]);
+  // Each card has its own line's frames, and all of a pile share a top edge.
+  assert.deepEqual(pile.layers.map((l) => [l.from, l.to]), [[90, 180], [180, 270], [270, 360], [360, 450]]);
+  assert.equal(new Set(pile.layers.map((l) => l.box.y)).size, 1);
+  // The camera is on the pile for all of it.
+  for (const l of pile.layers.slice(1)) assert.ok(Math.abs(poseAt(p, l.at).x - (pile.x + W / 2)) < 45 && poseAt(p, l.at).z > 0.9);
+  // The second print is not there until its line, lands on the first, and is two down once the third has landed.
+  assert.equal(laid(pile.layers, 1, 160), null);
+  assert.deepEqual(laid(pile.layers, 1, 200), {land: 1, under: 0, gone: 0});
+  assert.equal(laid(pile.layers, 0, 200)!.under, 1);
+  assert.equal(laid(pile.layers, 0, 300)!.under, 2);
+  // Type cannot lie on prints: the pile is cleared for it, and it is cleared for whatever comes after.
+  assert.equal(laid(pile.layers, 2, 400), null);
+  assert.deepEqual(laid(pile.layers, 3, 400), {land: 1, under: 0, gone: 0});
+});
+
+test('nothing is laid on what the reel opens on', () => {
+  const p = plan(reel([scene(0), scene(1, {move: 'stay'}), scene(2, {move: 'stay'})]));
+  assert.deepEqual(p.stops.map((s) => s.layers.length), [1, 2]);
 });
 
 test('a headline is set in a few even lines', () => {

@@ -12,6 +12,15 @@ const norm = (s: string) => {
 };
 
 export type Segment = {startMs: number; endMs: number};
+/** A stretch of the take to leave out, and why. "manual" is one the creator made by hand. */
+export type Removal = Segment & {why: 'silence' | 'retake' | 'filler' | 'manual' | 'opening'};
+/** What the cut would remove, before anything is rendered: the creator can change it first. */
+export type CutProposal = {
+  /** Every word of the take, by when it is actually spoken, in the take's own time. */
+  words: Word[];
+  remove: Removal[];
+  silences: Segment[];
+};
 export type CutResult = {
   segments: Segment[];
   words: Word[];
@@ -163,34 +172,42 @@ function findRestarts(words: Word[]): {from: number; to: number}[] {
   return out;
 }
 
-/** Step 2a. Decide what to keep. Pure function, so it is easy to test. */
-export function planCut(words: Word[], settings: Settings, sourceMs: number, detected?: Segment[]): CutResult {
-  const frame = 1000 / settings.fps;
-  const snap = (ms: number) => Math.round(ms / frame) * frame;
+/** A word cannot start inside a pause: move its start to where the pause ends. */
+const settle = (words: Word[], silences: Segment[]) =>
+  words.map((w) => {
+    const s = silences.find((x) => x.endMs > w.startMs && x.endMs < w.endMs - 40 && x.startMs < w.endMs);
+    return s ? {...w, startMs: Math.round(s.endMs)} : w;
+  });
+
+/** What to remove, and which words go with it. */
+function decide(words: Word[], settings: Settings, sourceMs: number, detected?: Segment[], pre: Segment[] = []) {
   const silences = (detected ?? silencesFromWords(words, sourceMs)).map((s) => ({startMs: s.startMs, endMs: Math.min(s.endMs, sourceMs)}));
   /** Move a cut point into a nearby pause, because word times are only approximate. */
   const intoPause = (t: number) => {
     const s = silences.find((x) => t >= x.startMs - 300 && t <= x.endMs + 300);
     return s ? Math.min(Math.max(t, s.startMs), s.endMs) : t;
   };
+  words = settle(words, silences);
 
-  // A word cannot start inside a pause: move its start to where the pause ends.
-  words = words.map((w) => {
-    const s = silences.find((x) => x.endMs > w.startMs && x.endMs < w.endMs - 40 && x.startMs < w.endMs);
-    return s ? {...w, startMs: Math.round(s.endMs)} : w;
-  });
-
-  const remove: Segment[] = [];
+  const remove: Removal[] = [];
   const dropped = new Set<number>();
   let fillers = 0;
   let retakeWords = 0;
 
+  // Stretches that are out before anything is listened for: the other openings of a take that holds several.
+  // Their words take no part in finding retakes, or the opening that stays could be read as a first try at another.
+  for (const p of pre) if (p.endMs > p.startMs) remove.push({startMs: p.startMs, endMs: p.endMs, why: 'opening'});
+  words.forEach((w, i) => {
+    const said = spokenSpan(w, silences);
+    if (overlap(said, pre) * 2 > said.endMs - said.startMs) dropped.add(i);
+  });
+
   if (settings.removeFillers) {
     words.forEach((w, i) => {
-      if (FILLERS.has(norm(w.text))) {
+      if (!dropped.has(i) && FILLERS.has(norm(w.text))) {
         dropped.add(i);
         fillers++;
-        remove.push({startMs: w.startMs, endMs: w.endMs});
+        remove.push({startMs: w.startMs, endMs: w.endMs, why: 'filler'});
       }
     });
   }
@@ -199,19 +216,24 @@ export function planCut(words: Word[], settings: Settings, sourceMs: number, det
   for (const r of findRestarts(spoken.map((x) => x.w))) {
     for (let k = r.from; k < r.to; k++) dropped.add(spoken[k].i);
     retakeWords += r.to - r.from;
-    remove.push({startMs: intoPause(spoken[r.from].w.startMs), endMs: intoPause(spoken[r.to].w.startMs)});
+    remove.push({startMs: intoPause(spoken[r.from].w.startMs), endMs: intoPause(spoken[r.to].w.startMs), why: 'retake'});
   }
 
   // Shorten every pause to the tightness setting; trim the lead-in and tail.
   const gap = maxGapMs[settings.cutTightness];
   const edge = 80;
   for (const s of silences) {
-    if (s.startMs <= 1) remove.push({startMs: 0, endMs: s.endMs - edge});
-    else if (s.endMs >= sourceMs - 1) remove.push({startMs: s.startMs + edge, endMs: sourceMs});
-    else if (s.endMs - s.startMs > gap) remove.push({startMs: s.startMs + gap / 2, endMs: s.endMs - gap / 2});
+    if (s.startMs <= 1) remove.push({startMs: 0, endMs: s.endMs - edge, why: 'silence'});
+    else if (s.endMs >= sourceMs - 1) remove.push({startMs: s.startMs + edge, endMs: sourceMs, why: 'silence'});
+    else if (s.endMs - s.startMs > gap) remove.push({startMs: s.startMs + gap / 2, endMs: s.endMs - gap / 2, why: 'silence'});
   }
+  return {words, silences, remove, dropped, fillers, retakeWords};
+}
 
-  // Keep = the take minus everything removed.
+/** The take minus everything removed, and its words on the new timeline. */
+function assemble(words: Word[], dropped: Set<number>, remove: Segment[], settings: Settings, sourceMs: number, counts: {fillers: number; retakeWords: number}): CutResult {
+  const frame = 1000 / settings.fps;
+  const snap = (ms: number) => Math.round(ms / frame) * frame;
   const cuts = remove
     .map((r) => ({startMs: snap(Math.max(0, r.startMs)), endMs: snap(Math.min(sourceMs, r.endMs))}))
     .filter((r) => r.endMs > r.startMs)
@@ -246,8 +268,71 @@ export function planCut(words: Word[], settings: Settings, sourceMs: number, det
     segments,
     words: outWords,
     durationMs,
-    removed: {fillers, retakeWords, silenceMs: Math.round(sourceMs - durationMs)},
+    removed: {...counts, silenceMs: Math.round(sourceMs - durationMs)},
   };
+}
+
+/** Step 2a. Decide what to keep. Pure function, so it is easy to test. */
+export function planCut(words: Word[], settings: Settings, sourceMs: number, detected?: Segment[], pre?: Segment[]): CutResult {
+  const d = decide(words, settings, sourceMs, detected, pre);
+  return assemble(d.words, d.dropped, d.remove, settings, sourceMs, {fillers: d.fillers, retakeWords: d.retakeWords});
+}
+
+/** When a word is spoken: whisper runs a word on through the pause after it, so that pause is taken off its end. */
+const spokenSpan = (w: Word, silences: Segment[]): Word => {
+  // Whisper can time a word wholly inside a pause, most often the first word of a take. It was said once the pause ended.
+  const inside = silences.find((x) => x.startMs <= w.startMs + 40 && x.endMs >= w.endMs - 40);
+  if (inside) return {...w, startMs: Math.round(inside.endMs), endMs: Math.round(inside.endMs + Math.max(80, w.endMs - w.startMs))};
+  const s = silences.find((x) => x.startMs > w.startMs + 40 && x.startMs < w.endMs && x.endMs >= w.endMs - 40);
+  return s ? {...w, endMs: Math.round(s.startMs)} : w;
+};
+const overlap = (w: Segment, remove: Segment[]) => remove.reduce((n, r) => n + Math.max(0, Math.min(w.endMs, r.endMs) - Math.max(w.startMs, r.startMs)), 0);
+/** Removals in order, with none overlapping. */
+export function mergeRemovals<T extends Segment>(remove: T[]): T[] {
+  const out: T[] = [];
+  for (const r of [...remove].sort((a, b) => a.startMs - b.startMs)) {
+    const last = out[out.length - 1];
+    if (last && r.startMs <= last.endMs) last.endMs = Math.max(last.endMs, r.endMs);
+    else out.push({...r});
+  }
+  return out;
+}
+
+/** The cut as it would be made, for the creator to look over and change before it is. */
+export function proposeCut(words: Word[], settings: Settings, sourceMs: number, detected?: Segment[], pre?: Segment[]): CutProposal {
+  const d = decide(words, settings, sourceMs, detected, pre);
+  // A retake swallows the pauses and fillers inside it: one stretch on the timeline, not several.
+  const rank = {opening: 0, retake: 1, filler: 2, manual: 3, silence: 4};
+  const remove: Removal[] = [];
+  for (const r of [...d.remove].filter((r) => r.endMs > r.startMs).sort((a, b) => a.startMs - b.startMs || rank[a.why] - rank[b.why])) {
+    const last = remove[remove.length - 1];
+    if (last && r.startMs < last.endMs) {
+      if (r.endMs <= last.endMs) continue;
+      if (rank[r.why] < rank[last.why]) last.endMs = r.startMs;
+      else r.startMs = last.endMs;
+    }
+    remove.push({startMs: Math.round(r.startMs), endMs: Math.round(r.endMs), why: r.why});
+  }
+  return {words: d.words.map((w) => spokenSpan(w, d.silences)), remove: remove.filter((r) => r.endMs > r.startMs), silences: d.silences};
+}
+
+/**
+ * Step 2a, when the creator has approved the cut: keep everything outside the given stretches.
+ * A word goes when more than half of it is inside them.
+ */
+export function cutFromRemovals(words: Word[], remove: Segment[], settings: Settings, sourceMs: number, detected?: Segment[]): CutResult {
+  const silences = (detected ?? silencesFromWords(words, sourceMs)).map((s) => ({startMs: s.startMs, endMs: Math.min(s.endMs, sourceMs)}));
+  words = settle(words, silences);
+  const merged = mergeRemovals(remove.map((r) => ({startMs: r.startMs, endMs: r.endMs})));
+  const dropped = new Set<number>();
+  let fillers = 0;
+  words.forEach((w, i) => {
+    const said = spokenSpan(w, silences);
+    if (overlap(said, merged) * 2 <= said.endMs - said.startMs) return;
+    dropped.add(i);
+    if (FILLERS.has(norm(w.text))) fillers++;
+  });
+  return assemble(words, dropped, merged, settings, sourceMs, {fillers, retakeWords: dropped.size - fillers});
 }
 
 /** Step 2b. Render the kept segments to one conformed 1080x1920 file. */

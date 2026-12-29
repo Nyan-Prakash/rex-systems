@@ -93,6 +93,13 @@ export function planSplit(words: Word[], hooks: string[], bodyLine?: string): Sp
   for (const g of gaps) {
     if (found.length >= MAX_VERSIONS) break;
     const stretch = said.slice(g.from, g.to);
+    // A written opening the creator carried on with, past its last written word and without ending the sentence, is still
+    // that opening: "…doubled in the same year, but they actually just bought a bunch of bricks." It is not a second one.
+    const before = kept.find((k) => k.m.to === g.from);
+    if (before && stretch.length && !/[.!?]["')\]]*$/.test(words[g.from - 1].text) && !retakes.some((m) => m.from < g.to && g.from < m.to)) {
+      found.find((f) => f.index === before.index)!.endMs = words[g.to - 1].endMs;
+      continue;
+    }
     if (stretch.length < OWN_MIN) continue;
     // An earlier try at a written opening, whole or cut short, is not a new one.
     if (retakes.some((m) => m.from < g.to && g.from < m.to) || lines.some((l) => lcs(stretch, l) / stretch.length >= MATCH)) continue;

@@ -1,15 +1,17 @@
 import React from 'react';
-import {Easing, Img, interpolate, staticFile} from 'remotion';
-import {CARD_W, HEAD, LABEL_GAP, LABEL_H, POSTER_EM, wrap, type Card} from '../blueprint/plan';
+import {Video} from '@remotion/media';
+import {Easing, Img, interpolate, Sequence, staticFile, useCurrentFrame} from 'remotion';
+import {CARD_W, CLIP_LEAD, HEAD, LABEL_GAP, LABEL_H, POSTER_EM, SLAM_H, slamBeats, wrap, type Card} from '../blueprint/plan';
 import type {Brand, Opening} from '../types';
 
 /**
  * What is drawn on the sheet in the blueprint style. Two typefaces and one accent: condensed heavy capitals for
  * figures and headlines, a plain bold for everything else, warm white on the blue, and coral for the one thing
  * in each card that matters. Nothing is dressed up as an object: no tape, no stamps, no tilt. The one exception is
- * the opening that leads with a photo, whose prints lie a little crooked, as prints thrown down do.
+ * prints in a pile (the opening that leads with a photo, and a print covered by the next one of its section), which
+ * lie a little crooked, as prints thrown down do. The print on top is always square.
  *
- * Every card is given `f`, the frames since the camera settled on it (negative while it is still on its way),
+ * Every card is given `f`, the frames since the camera settled on it or it was laid on its pile (negative before),
  * and is drawn to the box the plan worked out for it.
  */
 
@@ -55,8 +57,22 @@ const figure = (n: number, ...like: number[]) => {
   return n.toLocaleString('en-US', {minimumFractionDigits: places, maximumFractionDigits: places});
 };
 
+/** Footage in a print's place: a still from it until the camera sets off for it, then the clip itself, silent and repeated. `f` is the frame, counted from the card's line. */
+const Clip: React.FC<{still: string; src: string; w: number; h: number; f: number}> = ({still, src, w, h, f}) => {
+  const frame = useCurrentFrame();
+  const fill: React.CSSProperties = {position: 'absolute', left: 0, top: 0, width: w, height: h, display: 'block'};
+  return (
+    <>
+      <Img src={staticFile(still)} style={{...fill, objectFit: 'cover'}} />
+      <Sequence from={Math.round(frame - f) - CLIP_LEAD} layout="none">
+        <Video src={staticFile(src)} muted loop objectFit="cover" style={fill} />
+      </Sequence>
+    </>
+  );
+};
+
 /** A real page, shown plainly: white, square, under a thin white line, with the words that matter marked in the accent. */
-const EvidenceCard: React.FC<{card: Extract<Card, {type: 'evidence'}>; f: number; frames: number; first: boolean; top: number; speaker: boolean; brand: Brand}> = ({card, f, frames, first, top, speaker, brand}) => {
+const EvidenceCard: React.FC<{card: Extract<Card, {type: 'evidence'}>; f: number; frames: number; first: boolean; top: number; speaker: boolean; under: number; brand: Brand}> = ({card, f, frames, first, top, speaker, under, brand}) => {
   const {insert, imgH: h} = card;
   const w = CARD_W;
   const tall = w / insert.aspect;
@@ -90,9 +106,13 @@ const EvidenceCard: React.FC<{card: Extract<Card, {type: 'evidence'}>; f: number
   const bars = insert.treatment === 'redact' && marks.length ? t0 + Math.min(45, Math.max(18, Math.round(frames * 0.3))) : undefined;
   return (
     <>
-      <Label left={insert.credit} right="Source" color={brand.text} />
-      <div style={{position: 'relative', width: w, height: h, overflow: 'hidden', background: insert.dark ? '#111' : '#fff', outline: `3px solid ${brand.text}`, boxShadow: '0 24px 60px rgba(4,12,40,0.5)'}}>
-        <div style={{position: 'absolute', left: 0, top: 0, width: w, height: tall, transformOrigin: '0 0', transform: `translate(${tx}px, ${ty}px) scale(${z})`}}>
+      {/* Under another print its label gives way to that print's, which is in the same place. */}
+      <div style={{opacity: 1 - Math.min(1, under)}}>
+        <Label left={insert.credit} right={insert.clip ? 'Footage' : 'Source'} color={brand.text} />
+      </div>
+      <div style={{position: 'relative', width: w, height: h, overflow: 'hidden', background: insert.dark || insert.clip ? '#111' : '#fff', outline: `3px solid ${brand.text}`, boxShadow: '0 24px 60px rgba(4,12,40,0.5)'}}>
+        {insert.clip ? under < 1 ? <Clip still={insert.src} src={insert.clip} w={w} h={h} f={f} /> : <Img src={staticFile(insert.src)} style={{position: 'absolute', left: 0, top: 0, width: w, height: h, objectFit: 'cover'}} /> : null}
+        <div style={{position: 'absolute', left: 0, top: 0, width: w, height: tall, transformOrigin: '0 0', transform: `translate(${tx}px, ${ty}px) scale(${z})`, display: insert.clip ? 'none' : undefined}}>
           <Img src={staticFile(insert.src)} style={{width: w, height: tall, display: 'block'}} />
           {focus > 0 ? (
             <svg width={w} height={tall} style={{position: 'absolute', left: 0, top: 0}}>
@@ -221,6 +241,86 @@ const OpeningCard: React.FC<{opening: Opening; f: number; shrink?: number; fps: 
           ) : null}
         </div>
       </>
+    );
+  }
+  if (o.kind === 'slam') {
+    // Everything is thrown at the sheet on its own word: it arrives far too big and soft, and is its own size five
+    // frames later. First a pile, set across the middle: a photo of the subject, the first figure over it, a line
+    // under that, a print of the first evidence. On the turn the pile is whipped off to the side and one word is
+    // stamped where it was, over the speaker's head. Then the lead-in lands a word at a time and the figure the line
+    // turns on takes the card. Nothing shakes and nothing flashes.
+    const b = slamBeats(o, fps);
+    const exp = {...clamp, easing: Easing.out(Easing.exp)};
+    const slam = (at: number, from: number, rot = 0): React.CSSProperties => {
+      if (f < at) return {opacity: 0};
+      const p = interpolate(f, [at, at + 5], [0, 1], exp);
+      return {opacity: Math.min(1, (f - at + 1) / 2), transform: `scale(${(1 + (from - 1) * 0.55 * (1 - p)).toFixed(4)}) rotate(${(rot + (1 - p) * 3).toFixed(2)}deg)`, filter: p < 1 ? `blur(${(5 * (1 - p)).toFixed(1)}px)` : undefined};
+    };
+    const fit = (text: string, most: number, room = CARD_W) => Math.round(Math.min(most, room / (Math.max(text.length, 3) * POSTER_EM)));
+    const shadow = '0 12px 60px rgba(4,12,40,.85)';
+    const row: React.CSSProperties = {position: 'absolute', left: 0, width: CARD_W, textAlign: 'center', transformOrigin: '50% 50%'};
+    const print: React.CSSProperties = {position: 'absolute', background: white, padding: 12, boxShadow: '0 30px 70px rgba(4,12,40,.65)', transformOrigin: '50% 50%'};
+    const first = o.first.trim().toUpperCase(), line = o.line.trim().toUpperCase(), stamp = o.stamp.trim().toUpperCase(), value = o.value.trim().toUpperCase();
+    const firstSize = fit(first, 264);
+    const off = interpolate(f, [b.off, b.off + 7], [0, 1], {...clamp, easing: Easing.in(Easing.quad)});
+    const pushed = interpolate(f, [b.first, b.first + 5], [0, 1], exp);
+    // The photo: a print no wider than half the card, no taller than the room above the figure's foot.
+    const pw = o.photo ? Math.round(Math.min(470, 470 * o.photo.aspect)) : 0;
+    const ph = o.photo ? Math.round(pw / o.photo.aspect) : 0;
+    // The print of the first evidence, thrown over the photo's far corner: footage plays in it if there is any.
+    const [ew, eh] = o.print ? [416, Math.round(Math.min(280, Math.max(150, 416 / o.print.aspect)))] : [0, 0];
+    const hitP = interpolate(f, [b.hit, b.hit + 5], [0, 1], exp);
+    const leadSize = fit(b.words.join(' '), 160, CARD_W - 60);
+    const valueSize = fit(value, 560);
+    return (
+      <div style={{position: 'relative', width: CARD_W, height: SLAM_H}}>
+        {off < 1 ? (
+          <div style={{position: 'absolute', inset: 0, transform: off > 0 ? `translateX(${(-1500 * off).toFixed(1)}px) skewX(${(14 * off).toFixed(2)}deg)` : undefined, filter: off > 0 ? `blur(${(18 * off).toFixed(1)}px)` : undefined}}>
+            {o.photo && b.photo != null ? (
+              <div style={{position: 'absolute', left: (CARD_W - pw - 24) / 2, top: 60, transformOrigin: '50% 50%', transform: `translate(${(-150 * pushed).toFixed(1)}px, ${(-70 * pushed).toFixed(1)}px) scale(${(1 - 0.14 * pushed).toFixed(4)})`, filter: pushed > 0 ? `brightness(${(1 - 0.4 * pushed).toFixed(3)})` : undefined}}>
+                <div style={{...print, position: 'relative', ...slam(b.photo, 3, -7)}}>
+                  <Img src={staticFile(o.photo.src)} style={{width: pw, height: ph, display: 'block', objectFit: 'cover'}} />
+                </div>
+              </div>
+            ) : null}
+            <div style={{...row, top: 250, ...slam(b.first, 3.2, -4)}}>
+              <div style={{...poster(firstSize, white), display: 'inline-block', fontVariantNumeric: 'tabular-nums', textShadow: shadow}}>{countUp(first, interpolate(f, [b.first, b.first + 9], [0.55, 1], out))}</div>
+            </div>
+            {line && b.line != null ? (
+              <div style={{...row, top: 250 + Math.round(firstSize * 0.92) + 16, ...slam(b.line, 1.8, -4)}}>
+                <div style={{...poster(fit(line, 150), coral), display: 'inline-block', textShadow: '0 8px 30px rgba(4,12,40,.8)'}}>{line}</div>
+              </div>
+            ) : null}
+            {o.print && b.print != null ? (
+              <div style={{...print, left: CARD_W - ew - 34, top: 0, ...slam(b.print, 2.8, 6)}}>
+                <div style={{position: 'relative', width: ew, height: eh, overflow: 'hidden', background: DEEP}}>
+                  {o.print.clip ? <Clip still={o.print.src} src={o.print.clip} w={ew} h={eh} f={f - b.print + CLIP_LEAD} /> : <Img src={staticFile(o.print.src)} style={{position: 'absolute', left: 0, top: 0, width: ew, height: eh, objectFit: 'cover', objectPosition: '0 0', display: 'block'}} />}
+                </div>
+                {o.print.credit ? <div style={{...small(DEEP), fontSize: 18, marginTop: 8, width: ew, overflow: 'hidden', textOverflow: 'ellipsis'}}>{o.print.credit}</div> : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {stamp && b.stamp != null && f >= b.stamp && f < b.hit ? (
+          <div style={{...row, top: 96, display: 'flex', justifyContent: 'center', transform: `translateY(${(-1100 * interpolate(f, [(b.lead[0] ?? b.hit) - 2, (b.lead[0] ?? b.hit) + 4], [0, 1], {...clamp, easing: Easing.in(Easing.quad)})).toFixed(1)}px)`}}>
+            <div style={{transformOrigin: '50% 50%', ...slam(b.stamp, 3.4, -9)}}>
+              <div style={{...poster(fit(stamp, 200, CARD_W - 190), coral), padding: '16px 30px 4px', border: `14px solid ${coral}`, textShadow: '0 10px 40px rgba(4,12,40,.7)'}}>{stamp}</div>
+            </div>
+          </div>
+        ) : null}
+        {b.words.length && f >= b.lead[0] ? (
+          <div style={{...row, top: 84, display: 'flex', justifyContent: 'center', gap: Math.round(leadSize * 0.2), transformOrigin: '50% 0', transform: `scale(${(1 - 0.3 * hitP).toFixed(4)})`}}>
+            {b.words.map((w, i) => (
+              <div key={i} style={{transformOrigin: '50% 60%', ...slam(b.lead[i], 2.4, -3)}}>
+                <div style={{...poster(leadSize, i === 1 && b.words.length > 2 ? coral : white), textShadow: '0 8px 30px rgba(4,12,40,.8)'}}>{w.toUpperCase()}</div>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <div style={{...row, top: 170, transformOrigin: '50% 55%', ...slam(b.hit, 4, -5)}}>
+          <div style={{...poster(valueSize, coral), display: 'inline-block', textShadow: '0 16px 70px rgba(4,12,40,.8)'}}>{value}</div>
+        </div>
+      </div>
     );
   }
   if (o.kind === 'pile') {
@@ -365,8 +465,8 @@ const OpeningCard: React.FC<{opening: Opening; f: number; shrink?: number; fps: 
 };
 
 /** One stop's card. `first` says it is what the reel opens on, so it is already there on the first frame. */
-export const CardView: React.FC<{card: Card; f: number; frames: number; fps: number; first: boolean; hit?: number; shrink?: number; top: number; speaker: boolean; brand: Brand}> = ({card, f, frames, fps, first, shrink, top, speaker, brand}) => {
-  if (card.type === 'evidence') return <EvidenceCard card={card} f={f} frames={frames} first={first} top={top} speaker={speaker} brand={brand} />;
+export const CardView: React.FC<{card: Card; f: number; frames: number; fps: number; first: boolean; hit?: number; shrink?: number; top: number; speaker: boolean; under?: number; brand: Brand}> = ({card, f, frames, fps, first, shrink, top, speaker, under = 0, brand}) => {
+  if (card.type === 'evidence') return <EvidenceCard card={card} f={f} frames={frames} first={first} top={top} speaker={speaker} under={under} brand={brand} />;
   if (card.type === 'stat') return <StatCard card={card} f={f} first={first} brand={brand} />;
   if (card.type === 'quote') return <QuoteCard card={card} f={f} first={first} brand={brand} />;
   if (card.type === 'opening') return <OpeningCard opening={card.opening} f={f} shrink={shrink} fps={fps} brand={brand} />;

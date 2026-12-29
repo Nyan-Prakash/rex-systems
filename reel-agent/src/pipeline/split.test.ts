@@ -52,3 +52,18 @@ test('the rest of the script is not mistaken for an opening', () => {
   const retake = planSplit(take(`${HOOKS[0]} How do you lose fifty million. ${HOOKS[1]} ${HOOKS[2]} ${BODY}`), HOOKS, BODY);
   assert.deepEqual(retake.found.map((f) => f.index), [0, 1, 2]);
 });
+
+test('an opening the creator carried on with, mid-sentence, is one opening, not two', () => {
+  const said = "This computer company said that its sales nearly doubled in the same year, but they actually just bought a bunch of bricks and made zero profit. And here's how. MiniScribe made hard drives, and its boss's whole thing was rescuing struggling companies.";
+  const words = said.split(' ').map((text, i) => ({text, startMs: i * 300, endMs: i * 300 + 280}));
+  const plan = planSplit(
+    words,
+    ['This computer company said its sales nearly doubled the same year it bought 26,000 bricks.', 'Some managers at this computer company spent a day in a warehouse, loading 26,000 bricks.'],
+    "MiniScribe made hard drives, and its boss's whole thing was rescuing struggling companies.",
+  );
+  assert.equal(plan.found.length, 1);
+  assert.equal(plan.found[0].startMs, 0);
+  // Nothing between the opening and the rest is lost.
+  assert.equal(plan.found[0].endMs, plan.bodyStartMs);
+  assert.ok(plan.bodyStartMs <= words[said.split(' ').indexOf('MiniScribe')].startMs);
+});

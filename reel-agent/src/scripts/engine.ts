@@ -55,6 +55,8 @@ export type Idea = {
   seconds: 30 | 60 | 90;
   /** One sentence, from memory, the way you would sell it to a friend. Research checks it; the writer never sees it. */
   story: string;
+  /** The whole story in one or two plain sentences, how it ended included. From memory, like the rest. */
+  explain?: string;
   /** Older ideas carried an opening and an ending written from memory. They are kept for display and never used. */
   hook: {say: string; text: string; visual: string};
   ending: string;
@@ -380,7 +382,7 @@ ${xs.map((x) => `<told seconds="${x.seconds ?? 60}">\n<facts>\n${x.facts}\n</fac
 
 /* ---------- ideas ---------- */
 
-const DETAIL_SHAPE = `"beats":["the things that happen, in order, a few words each, at least six"],"scores":{"hook":{"n":1 to 10,"why":"a few words"},"share":{"n":1 to 10,"why":"a few words"},"footage":{"n":1 to 10,"why":"a few words"},"fresh":{"n":1 to 10,"why":"a few words"}},"evidence":"what real material could be shown on screen: photos, news footage, adverts, court papers. A short list","covered":"how much this has already been told on short video, as far as you know, in a few words"`;
+const DETAIL_SHAPE = `"explain":"the whole story in one or two plain sentences: who did what, why, and how it came out. It gives the ending away and teases nothing","beats":["the things that happen, in order, a few words each, at least six"],"scores":{"hook":{"n":1 to 10,"why":"a few words"},"share":{"n":1 to 10,"why":"a few words"},"footage":{"n":1 to 10,"why":"a few words"},"fresh":{"n":1 to 10,"why":"a few words"}},"evidence":"what real material could be shown on screen: photos, news footage, adverts, court papers. A short list","covered":"how much this has already been told on short video, as far as you know, in a few words"`;
 const SCORE_RULES = `- Score each idea from 1 to 10 and use the whole range. hook: how hard the one detail stops a scroll. share: how likely someone sends it to a friend. footage: how much real pictures and film of it exist. fresh: how little it has already been told on short video. Most ideas are weak somewhere, so say where. The creator picks between ideas by these numbers, and flattery makes them useless.`;
 const IDEA_SHAPE = `{"title":"short name for the creator's list. The writer never sees it","subject":"the company or person, name only","where":"country and year or years, e.g. UK, 1992","kind":"bad decision | scam","engine":"one engine name from the list","seconds":60 | 90,"known":true | false,"pitch":"one sentence, the way you would sell it to a friend","absurd":"the one detail a friend would repeat to someone else","doer":"who did it: a name, or a role if you are not sure of the name","anchor":"what an American aged 18 to 27 already knows that this story stands on","send":"who would send this to whom, in a few words","risk":"anything about real people that needs care: a death, an acquittal, an accusation never proven. Or empty",${DETAIL_SHAPE}}`;
 
@@ -415,11 +417,11 @@ const passedOn = (seen: Seen[]) => {
   return xs.length ? `- The creator passed on these and said why. Take the reasons as their taste: ${xs.map((s) => `${s.title} ("${s.why}")`).join('; ')}.\n` : '';
 };
 
-function cleanDetail(raw: any): Pick<Idea, 'beats' | 'scores' | 'evidence' | 'covered'> {
+function cleanDetail(raw: any): Pick<Idea, 'explain' | 'beats' | 'scores' | 'evidence' | 'covered'> {
   const beats = (Array.isArray(raw?.beats) ? raw.beats : []).map(str).filter(Boolean).slice(0, 12);
   const got = SCORES.map((k) => [k, {n: Math.round(Number(raw?.scores?.[k]?.n)), why: str(raw?.scores?.[k]?.why)}] as const);
   const scores = got.every(([, v]) => v.n >= 1 && v.n <= 10) ? (Object.fromEntries(got) as Scores) : undefined;
-  return {beats: beats.length ? beats : undefined, scores, evidence: str(raw?.evidence) || undefined, covered: str(raw?.covered) || undefined};
+  return {explain: str(raw?.explain) || undefined, beats: beats.length ? beats : undefined, scores, evidence: str(raw?.evidence) || undefined, covered: str(raw?.covered) || undefined};
 }
 
 /** Ask Wikimedia Commons how many free pictures it has for each idea's subject. An idea it cannot be asked about is left without a number. */
@@ -466,10 +468,10 @@ export function regenerate(id: string | null, note: string, add = false, five = 
     .finally(() => (busy = null));
 }
 
-/** Fill in the beats, scores and evidence for ideas written before those existed. It answers at once; the details arrive in the background. */
+/** Fill in the explanation, beats, scores and evidence for ideas written before those existed. An idea that already has scores keeps them and gains only the explanation. It answers at once; the details arrive in the background. */
 export function enrich() {
   if (busy) throw new Error('Ideas are already being generated.');
-  const old = loadIdeas().ideas.filter((i) => !i.scores);
+  const old = loadIdeas().ideas.filter((i) => !i.scores || !i.explain);
   if (!old.length) return;
   busy = 'enrich';
   ideasError = null;
@@ -489,7 +491,7 @@ Reply with only a JSON object, no prose and no code fence:
     .then(async (reply) => {
       const details = Array.isArray(reply.ideas) ? reply.ideas : [];
       if (details.length !== old.length) throw new Error('Claude sent back details for the wrong number of ideas. Try again.');
-      const filled = old.map((i, n) => ({...i, ...cleanDetail(details[n])}));
+      const filled = old.map((i, n) => { const d = cleanDetail(details[n]); return i.scores ? {...i, explain: d.explain} : {...i, ...d}; });
       await countImages(filled.filter((i) => i.images == null));
       const now = loadIdeas();
       saveIdeas({...now, ideas: now.ideas.map((i) => filled.find((f) => f.id === i.id) ?? i)});

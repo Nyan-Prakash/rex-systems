@@ -118,17 +118,6 @@ export function cuesFromScenes(scenes: Scene[]): SfxCue[] {
   return cues;
 }
 
-/**
- * The blueprint style's sounds, which are few and quiet: air as the camera travels, a tick as type lands.
- * `glides` are the frames each travel takes, `lands` the frames something is set down.
- */
-export function cuesFromSheet(glides: {go: number; at: number}[], lands: number[], fps: number): SfxCue[] {
-  return [
-    ...glides.map((g) => ({t: (g.go + (g.at - g.go) * 0.4) / fps, kind: 'whoosh' as const, gain: 0.45})),
-    ...lands.map((f) => ({t: f / fps, kind: 'tick' as const, gain: 0.6})),
-  ].sort((a, b) => a.t - b.t);
-}
-
 /** Every take of a kind: <kind>.wav, <kind>-2.wav, ... or the synthesized sound when there are no files. */
 function takes(kind: SfxKind, sfxDir?: string) {
   const found = [];

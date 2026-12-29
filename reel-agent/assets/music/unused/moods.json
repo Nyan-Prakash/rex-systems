@@ -1,0 +1,16 @@
+{
+  "ancient-mysteries.mp3": ["tense"],
+  "catchy-swing.mp3": ["playful"],
+  "chill-lofi-inspired.mp3": ["calm"],
+  "coffee-house-bump.wav": ["calm", "playful"],
+  "contemplation.mp3": ["sad", "calm"],
+  "face-the-facts.mp3": ["triumphant"],
+  "funky-hip-hop-lofi-jam.ogg": ["playful"],
+  "happy-lofi-day.mp3": ["playful", "triumphant"],
+  "long-winter.mp3": ["sad"],
+  "mocha-frapp.mp3": ["calm"],
+  "small-things.mp3": ["sad"],
+  "steadily-into-uncertainty.ogg": ["tense"],
+  "tense-drive.mp3": ["tense"],
+  "the-world-is-ours.mp3": ["triumphant"]
+}

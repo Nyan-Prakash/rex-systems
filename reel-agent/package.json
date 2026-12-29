@@ -6,7 +6,8 @@
     "edit": "tsx src/pipeline/run.ts",
     "studio": "remotion studio src/remotion/index.ts",
     "typecheck": "tsc --noEmit",
-    "app": "tsx src/server/index.ts"
+    "app": "tsx src/server/index.ts",
+    "scheduler:setup": "node scheduler/setup.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

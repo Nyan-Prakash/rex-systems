@@ -1,11 +1,11 @@
-import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {plan as planSheet} from '../blueprint/plan';
 import {archiveBrand, blueprintBrand, defaults, type Settings} from '../config';
 import {cutoutClips, cutoutSpans, type CutoutClip} from '../cutouts';
 import {LAYOUTS, type Layout, type ReelProps, type Scene, type Word} from '../types';
-import {detectSilences, planCut, renderCut, type CutResult} from './cleancut';
+import {cutFromRemovals, detectSilences, planCut, proposeCut, renderCut, type CutResult, type Segment} from './cleancut';
 import {direct} from './direct';
 import {directArchive} from './evidence';
 import {hookTitle} from './hook';
@@ -16,8 +16,11 @@ import {matteClips} from './matte';
 import {stageFilm} from './stage';
 import {render} from './render';
 import {FILM_SFX} from '../films/sfx';
-import {mixSound, pickMusic} from './mix';
-import {cuesFromScenes, cuesFromSheet, writeSfx, type SfxCue} from './sfx';
+import {mixSound, MOODS, pickMusic, type Mood} from './mix';
+import {readStory} from './mood';
+import {musicShape} from './musicshape';
+import {cuesFromScenes, writeSfx, type SfxCue} from './sfx';
+import {sheetSound} from './sheetsound';
 import {contactSheet} from './stills';
 import {transcribeWords} from './transcribe';
 import {log, probeDuration, run} from './util';
@@ -40,6 +43,9 @@ const {values, positionals} = parseArgs({
     'no-punch-ins': {type: 'boolean', default: false},
     'no-claude': {type: 'boolean', default: false},
     draft: {type: 'string'},
+    review: {type: 'boolean', default: false},
+    cuts: {type: 'string'},
+    'pre-cuts': {type: 'string'},
     film: {type: 'string'},
     evidence: {type: 'string'},
     script: {type: 'string'},
@@ -51,7 +57,8 @@ const {values, positionals} = parseArgs({
     'synth-sfx': {type: 'boolean', default: false},
     music: {type: 'string'},
     'no-music': {type: 'boolean', default: false},
-    'music-level': {type: 'string', default: '14'},
+    'music-level': {type: 'string', default: '17'},
+    mood: {type: 'string'},
   },
 });
 
@@ -78,11 +85,15 @@ if (!input || !existsSync(input) || !STEPS.includes(values.from as Step) || !STE
   --matting-model <m>     modnet | ben2-base             (default modnet)
   --whisper-model <m>     e.g. base.en, small.en         (default small.en)
   --film <name>           composite the animation-led film src/films/<name>.ts
+  --review                stop before the cut: write what it would remove to cut.proposal.json, with a small preview.mp4 to check it against
+  --cuts <file.json>      make the cut from this file ({remove: [{startMs, endMs}]}, in the take's own time) instead of working it out
+  --pre-cuts <file.json>  stretches ([{startMs, endMs}]) that are out before the cut is worked out: the other openings of a take that holds several
   --draft <file.json>     use this timeline draft instead of asking Claude
   --sfx <file.json>       sound cues [{t, kind, gain?}] to use instead of the film's or the automatic ones
   --sfx-level <dB>        how far the loudest effect sits below the loudest speech (default 8)
   --music <file>          music track to use instead of one from assets/music
-  --music-level <dB>      how far the music sits below the voice, before it dips for speech (default 14)
+  --music-level <dB>      how far the music sits below the voice, before it dips for speech (default 17)
+  --mood <mood>           the kind of music (caper, mischief, stakes, dark) instead of the one read from the story
   --no-captions  --no-punch-ins  --no-claude  --no-sfx  --no-music
   --synth-sfx             use the built-in synthesized sounds, not the files in assets/sfx`);
   process.exit(1);
@@ -92,7 +103,7 @@ if (!input || !existsSync(input) || !STEPS.includes(values.from as Step) || !STE
 const sheet = values.style === 'blueprint';
 const evidenced = values.style === 'archive' || sheet;
 /** The openings the blueprint style can draw: the ones made of type. The others are built from props, which that style has none of. */
-const SHEET_OPENINGS: OpeningKind[] = ['evidence', 'pile', 'number', 'versus', 'countdown', 'stack', 'quiz'];
+const SHEET_OPENINGS: OpeningKind[] = ['evidence', 'slam', 'pile', 'number', 'versus', 'countdown', 'stack', 'quiz'];
 
 const settings: Settings = {
   ...defaults,
@@ -144,14 +155,41 @@ const rawWords = readJson<Word[]>('words.raw.json');
 if (rawWords.length === 0) throw new Error('No speech found in the take');
 stopAfter('transcribe');
 
+const preCuts: Segment[] | undefined = values['pre-cuts'] ? JSON.parse(readFileSync(values['pre-cuts'], 'utf8')) : undefined;
+
+// 1b. The cut, for the creator to look over before it is made: what would go, a small copy of the take to play it against, and the sound as a waveform.
+if (values.review) {
+  const t = Date.now();
+  const sourceMs = probeDuration(source) * 1000;
+  const proposal = proposeCut(rawWords, settings, sourceMs, detectSilences(f('audio.wav')), preCuts);
+  // Small, and a keyframe every half second, so the browser can jump over the removed stretches as it plays.
+  if (!existsSync(f('preview.mp4')) || values.from === 'transcribe')
+    run('ffmpeg', ['-v', 'error', '-y', '-i', source, '-vf', `fps=${settings.fps},scale=-2:480`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-g', String(Math.round(settings.fps / 2)), '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-ac', '1', '-movflags', '+faststart', f('preview.mp4')]);
+  // The loudest sample of every 20 ms, 0 to 255.
+  const pcm = spawnSync('ffmpeg', ['-v', 'error', '-i', f('audio.wav'), '-f', 's16le', '-ac', '1', '-ar', '8000', '-'], {maxBuffer: 1 << 29}).stdout;
+  const PER_SEC = 50, step = 8000 / PER_SEC, peaks: number[] = [];
+  for (let i = 0; i + 1 < pcm.length; i += 2) {
+    const k = Math.floor(i / 2 / step);
+    peaks[k] = Math.max(peaks[k] ?? 0, Math.abs(pcm.readInt16LE(i)));
+  }
+  const top = Math.max(1, ...peaks);
+  writeJson('cut.proposal.json', {durationMs: Math.round(sourceMs), fps: settings.fps, ...proposal, peaks: {perSec: PER_SEC, values: peaks.map((p) => Math.round((255 * p) / top))}});
+  const gone = proposal.remove.reduce((n, r) => n + r.endMs - r.startMs, 0);
+  log('review', `${proposal.remove.length} stretches to remove, ${((sourceMs - gone) / 1000).toFixed(1)}s of ${(sourceMs / 1000).toFixed(1)}s kept; waiting for the cut to be approved (${took(t)})`);
+  process.exit(0);
+}
+
 // 2. Clean cut
 const cutFile = path.join(pub, 'cut.mp4');
 if (todo('cut', f('cut.json'), cutFile)) {
   const t = Date.now();
-  const cut = planCut(rawWords, settings, probeDuration(source) * 1000, detectSilences(f('audio.wav')));
+  const approved: Segment[] | undefined = values.cuts ? JSON.parse(readFileSync(values.cuts, 'utf8')).remove : undefined;
+  const sourceMs = probeDuration(source) * 1000, silences = detectSilences(f('audio.wav'));
+  const cut = approved ? cutFromRemovals(rawWords, approved, settings, sourceMs, silences) : planCut(rawWords, settings, sourceMs, silences, preCuts);
+  if (cut.segments.length === 0) throw new Error('The cut leaves nothing of the take');
   renderCut(source, cutFile, cut, settings);
   writeJson('cut.json', cut);
-  log('cut', `${cut.segments.length} segments, ${(cut.durationMs / 1000).toFixed(1)}s kept; removed ${cut.removed.fillers} fillers, ${cut.removed.retakeWords} retake words, ${(cut.removed.silenceMs / 1000).toFixed(1)}s in ${took(t)}`);
+  log('cut', `${cut.segments.length} segments, ${(cut.durationMs / 1000).toFixed(1)}s kept; removed ${cut.removed.fillers} fillers, ${cut.removed.retakeWords} retake words, ${(cut.removed.silenceMs / 1000).toFixed(1)}s${approved ? ', as approved' : ''} in ${took(t)}`);
 }
 const cut = readJson<CutResult>('cut.json');
 const durationMs = cut.durationMs;
@@ -187,20 +225,23 @@ stopAfter('direct');
 // only in their opening share their cutouts.
 const wanted = evidenced && (values.opening === 'auto' || OPENING_KINDS.includes(values.opening as OpeningKind)) ? (values.opening as OpeningKind | 'auto') : undefined;
 if (values.opening && !wanted) throw new Error(`--opening is auto or one of ${OPENING_KINDS.join(', ')}, and needs --style archive or blueprint`);
-const openings = wanted ? writeOpenings(f('openings.json'), scriptFile, captionWords, values['opening-learned'], sheet ? SHEET_OPENINGS.filter((k) => k !== 'evidence' && k !== 'quiz' && (k !== 'pile' || lead)) : OPENING_TEMPLATES.filter((k) => k !== 'pile'), sheet && lead ? 'pile' : undefined) : undefined;
+const openings = wanted ? writeOpenings(f('openings.json'), scriptFile, captionWords, values['opening-learned'], sheet ? SHEET_OPENINGS.filter((k) => k !== 'evidence' && k !== 'quiz' && (k !== 'pile' || lead)) : OPENING_TEMPLATES.filter((k) => k !== 'pile' && k !== 'slam'), sheet ? 'slam' : undefined) : undefined;
 // "auto" is the opening that fits this story best, or the plain one when none does.
-// A take with a photo of its subject opens on it: the photo and its proof, before any opening made of type alone.
-let openingKind: OpeningKind | undefined = wanted === 'auto' ? (sheet ? (lead && openings!.made.pile ? 'pile' : openings!.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile')) : openings!.picked[0]) ?? 'evidence' : wanted;
+// The blueprint style opens the way that is thrown in, word by word, whenever one was written for the take. Failing
+// that, a take with a photo of its subject opens on the photo and its proof, before any opening made of type alone.
+let openingKind: OpeningKind | undefined = wanted === 'auto' ? (sheet ? (openings!.made.slam ? 'slam' : lead && openings!.made.pile ? 'pile' : openings!.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile' && k !== 'slam')) : openings!.picked[0]) ?? 'evidence' : wanted;
 if (openingKind === 'pile' && !lead) {
   log('opening', 'no photo of the subject was found for this take, so it cannot open on one');
-  openingKind = sheet ? openings?.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile') ?? 'evidence' : 'evidence';
+  openingKind = sheet ? openings?.picked.find((k) => SHEET_OPENINGS.includes(k) && k !== 'pile' && k !== 'slam') ?? 'evidence' : 'evidence';
 }
 if (sheet && openingKind && !SHEET_OPENINGS.includes(openingKind)) {
   log('opening', `the blueprint style has no "${openingKind}" opening, so this take opens on its evidence`);
   openingKind = 'evidence';
 }
 if (openings) {
-  for (const s of scenes) if (s.startMs < openings.endMs && s.layout !== 'cutout_over') s.layout = 'cutout_over';
+  // The opening that is thrown in runs as long as its line does, which can be longer than the others.
+  const until = Math.max(openings.endMs, (openingKind && openings.made[openingKind]?.endMs) || 0);
+  for (const s of scenes) if (s.startMs < until && s.layout !== 'cutout_over') s.layout = 'cutout_over';
   log('opening', `${openingKind}; chosen for this take: ${openings.picked.join(', ') || 'none fits'}`);
 }
 let opening = openingKind && openingKind !== 'evidence' ? openings!.made[openingKind] : undefined;
@@ -208,6 +249,11 @@ if (opening?.kind === 'pile' && lead) {
   // The proof under the photo is what the take would have opened on: its first piece of evidence.
   const first = scenes[0]?.insert;
   opening = {...opening, photo: lead, page: first?.type === 'evidence' && first.treatment !== 'scroll' ? {src: first.src, aspect: first.aspect, credit: first.credit, marks: first.marks ?? [], dark: first.dark} : undefined};
+}
+if (opening?.kind === 'slam') {
+  // Its pile is made of what the take already has: the photo of its subject, and a print of its first evidence, moving if that is footage.
+  const first = scenes[0]?.insert;
+  opening = {...opening, photo: lead, print: first?.type === 'evidence' ? {src: first.src, aspect: first.aspect, credit: first.credit, clip: first.clip} : undefined};
 }
 if (openingKind && openingKind !== 'evidence' && !opening) throw new Error(`No "${openingKind}" opening was written for this take`);
 
@@ -307,36 +353,77 @@ stopAfter('composite');
 // 7. Sound: effects and music, mixed under the voice.
 const musicDir = path.join(root, 'assets', 'music');
 if (values.music && !existsSync(values.music)) throw new Error(`No music file at ${values.music}`);
-const musicFile = values['no-music'] ? null : values.music ? path.resolve(values.music) : pickMusic(musicDir, name);
+if (values.mood && !MOODS.includes(values.mood as Mood)) throw new Error(`No mood called "${values.mood}": use one of ${MOODS.join(', ')}`);
+// The story is read once, for its mood and the line it turns on, and both are kept, so a re-edit does not change the music.
+// The turn is kept as its line: it holds if the scenes are numbered anew, and is read again if that line has gone.
+let mood: Mood | undefined, picked: ReturnType<typeof pickMusic> = null, turnLine: string | null | undefined;
+if (!values['no-music']) {
+  const kept = existsSync(f('music.json')) ? readJson<{track?: string; asked?: Mood; turn?: string | null}>('music.json') : {};
+  mood = (values.mood as Mood | undefined) ?? (kept.asked && MOODS.includes(kept.asked) ? kept.asked : undefined);
+  turnLine = kept.turn === null || (typeof kept.turn === 'string' && scenes.some((s) => s.line === kept.turn)) ? kept.turn : undefined;
+  if ((turnLine === undefined || (!mood && !values.music)) && !values['no-claude']) {
+    const story = readStory(scenes.map((s) => s.line));
+    if (!mood) mood = story?.mood ?? undefined;
+    if (story && turnLine === undefined) turnLine = story.turn != null ? scenes[story.turn].line : null;
+    if (!values.music) log('music', mood ? `the story reads as ${mood}` : 'could not read the mood of the story, so any track may be used');
+  }
+  if (!values.music) {
+    // The tracks of the other videos, the latest first, so this one does not sound like the ones made just before it.
+    const others = readdirSync(path.join(root, 'runs'))
+      .filter((n) => n !== name && existsSync(path.join(root, 'runs', n, 'music.json')))
+      .map((n) => path.join(root, 'runs', n, 'music.json'))
+      .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+    const recent = [...new Set(others.map((file) => (JSON.parse(readFileSync(file, 'utf8')) as {track: string}).track))];
+    picked = pickMusic(musicDir, name, {mood, durationSec: durationMs / 1000, keep: kept.track, recent});
+    if (picked && mood && picked.mood !== mood) log('music', picked.mood ? `no ${mood} track in assets/music, so a ${picked.mood} one is used` : `no track in assets/music fits a ${mood} story, so any track is used`);
+  }
+}
+// The music is up for the hook, climbs a step at each new section of the story, drops out for the line it turns on, and lifts into the last line.
+const turnScene = turnLine ? scenes.find((s) => s.line === turnLine) : undefined;
+const shape = musicShape({
+  durationSec: durationMs / 1000,
+  sections: scenes.filter((s, i) => i === 0 || (s.move && s.move !== 'stay')).map((s) => s.startMs / 1000),
+  turn: turnScene && {from: turnScene.startMs / 1000, to: turnScene.endMs / 1000},
+  lastFrom: scenes.length ? scenes[scenes.length - 1].startMs / 1000 : undefined,
+  hookTo: opening ? opening.endMs / 1000 : undefined,
+  speechEnd: captionWords.length ? captionWords[captionWords.length - 1].endMs / 1000 : undefined,
+});
+const musicFile = values['no-music'] ? null : values.music ? path.resolve(values.music) : picked?.file ?? null;
 if (!values['no-music'] && !musicFile) log('music', 'no tracks in assets/music, so this video has no music');
 let cueCount = 0;
 if (values['no-sfx']) rmSync(f('sfx.json'), {force: true});
 else {
-  // An animated opening has its own sounds: the scenes under it make none until it has gone.
-  // The blueprint style makes its sounds from where its camera is: air as it travels, a tick as type lands.
-  const sheetCues = () => {
-    const p = planSheet(props);
-    const lands = [...(opening ? [Math.round((opening.hitMs / 1000) * settings.fps)] : []), ...p.stops.filter((s, k) => k > 0 && s.card.type !== 'evidence').map((s) => s.at - 6), ...(p.map ? [p.map.at - 8] : [])];
-    return cuesFromSheet([...(p.peek ? [p.peek] : []), ...p.stops.slice(1), ...(p.map ? [p.map] : []), ...(p.home ? [p.home] : [])], lands, settings.fps);
-  };
-  const sceneCues = () => (sheet ? sheetCues() : opening ? [...cuesFromScenes(scenes).filter((c) => c.t * 1000 >= opening.endMs), {t: opening.hitMs / 1000, kind: 'thud' as const}, {t: opening.endMs / 1000, kind: 'whoosh' as const}] : cuesFromScenes(scenes));
-  const cues: SfxCue[] = values.sfx ? JSON.parse(readFileSync(values.sfx, 'utf8')) : filmSfx ?? ((settings.film && FILM_SFX[settings.film]) || sceneCues());
-  writeJson('sfx.json', cues);
-  cueCount = writeSfx(f('sfx.wav'), cues, durationMs / 1000, values['synth-sfx'] ? undefined : path.join(root, 'assets', 'sfx'));
+  // The blueprint style makes its own sounds, from where its camera is and what lands when, in the key of the music.
+  // A reel given its own cues, or a film, keeps the recorded sounds.
+  const own = values.sfx ? (JSON.parse(readFileSync(values.sfx, 'utf8')) as SfxCue[]) : filmSfx ?? ((settings.film && FILM_SFX[settings.film]) || undefined);
+  if (sheet && !own) {
+    const made = sheetSound(props, musicFile);
+    writeJson('sfx.json', made.cues);
+    writeFileSync(f('sfx.wav'), made.wav);
+    cueCount = made.cues.length;
+    log('sfx', `tuned to ${musicFile ? `the music, in ${made.key}` : made.key}`);
+  } else {
+    // An animated opening has its own sounds: the scenes under it make none until it has gone.
+    const cues = own ?? (opening ? [...cuesFromScenes(scenes).filter((c) => c.t * 1000 >= opening.endMs), {t: opening.hitMs / 1000, kind: 'thud' as const}, {t: opening.endMs / 1000, kind: 'whoosh' as const}] : cuesFromScenes(scenes));
+    writeJson('sfx.json', cues);
+    cueCount = writeSfx(f('sfx.wav'), cues, durationMs / 1000, values['synth-sfx'] ? undefined : path.join(root, 'assets', 'sfx'));
+  }
 }
-if (values['no-sfx'] && !musicFile) copyFileSync(picture, f('final.mp4'));
-else {
+// The mix runs even with no effects and no music: it is also what cleans the voice and sets how loud the video is.
+{
   const r = mixSound({
     video: picture,
     output: f('final.mp4'),
     durationSec: durationMs / 1000,
     sfx: values['no-sfx'] ? undefined : {wav: f('sfx.wav'), level: Number(values['sfx-level'])},
-    music: musicFile ? {file: musicFile, level: Number(values['music-level'])} : undefined,
+    music: musicFile ? {file: musicFile, level: Number(values['music-level']), shape} : undefined,
   });
   if (r.sfxDb != null) log('sfx', `${cueCount} cues mixed at ${r.sfxDb.toFixed(1)} dB`);
-  if (r.musicDb != null) log('music', `${path.basename(musicFile!)} mixed at ${r.musicDb.toFixed(1)} dB`);
+  if (r.musicDb != null) log('music', `${path.basename(musicFile!)} mixed at ${r.musicDb.toFixed(1)} dB${r.slowed < 1 ? `, slowed ${Math.round((1 - r.slowed) * 100)}% to last the video` : ''}${r.endsOnTrack ? ', ending on its own last note' : ''}${turnScene ? `, out for the turn at ${(turnScene.startMs / 1000).toFixed(1)} s` : ''}`);
+  log('sound', r.lufs == null ? 'the take is silent' : `${r.lufs.toFixed(1)} LUFS${r.recorded != null ? `, recorded at ${r.recorded.toFixed(1)}` : ''}`);
 }
-if (musicFile) writeJson('music.json', {track: path.basename(musicFile)});
+// `asked` is the mood the story was read as, `mood` the one the track was picked for, and `turn` the line the music drops out for.
+if (musicFile) writeJson('music.json', {track: path.basename(musicFile), ...(mood ? {asked: mood} : {}), ...(picked?.mood ? {mood: picked.mood} : {}), ...(turnLine !== undefined ? {turn: turnLine} : {})});
 else rmSync(f('music.json'), {force: true});
 
 // 8 (first half). Stills for review.

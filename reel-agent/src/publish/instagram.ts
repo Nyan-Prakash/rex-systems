@@ -137,6 +137,12 @@ async function account(): Promise<Account | null> {
   return fromEnv;
 }
 
+/** Which account posts go to, without its token. */
+export async function target(): Promise<{userId: string; username: string} | null> {
+  const a = await account();
+  return a && {userId: a.userId, username: a.username};
+}
+
 /** What the UI needs to know. Never includes the token. */
 export async function status() {
   const c = config();

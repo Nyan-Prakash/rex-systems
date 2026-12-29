@@ -5,7 +5,9 @@ import {createServer, type IncomingMessage, type ServerResponse} from 'node:http
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {fileURLToPath} from 'node:url';
+import * as facebook from '../publish/facebook.ts';
 import * as instagram from '../publish/instagram.ts';
+import * as scheduler from '../publish/scheduler.ts';
 import * as youtube from '../publish/youtube.ts';
 import * as scripts from '../scripts/engine.ts';
 import * as trials from '../trials/ledger.ts';
@@ -16,8 +18,8 @@ import * as score from '../trials/score.ts';
  * Rex Systems, the web app around the editing pipeline: upload a take, watch the edit run,
  * review the result. It serves one page and a small JSON API, and runs the
  * pipeline (src/pipeline/run.ts) as a child process, one edit at a time.
- * It can also post a finished video to Instagram (src/publish/instagram.ts) and to YouTube
- * (src/publish/youtube.ts), and run tests:
+ * It can also post a finished video to Instagram (src/publish/instagram.ts), to YouTube
+ * (src/publish/youtube.ts) and to a Facebook Page (src/publish/facebook.ts), and run tests:
  * versions of a video posted as trial reels, with their numbers read back (src/trials).
  * Local only: it listens on 127.0.0.1.
  */
@@ -61,7 +63,9 @@ type EditSettings = {
   musicLevel: number;
   film?: string;
 };
-const DEFAULTS: EditSettings = {tightness: 'natural', removeFillers: true, animation: 'medium', style: 'blueprint', speaker: 'cutout', captions: true, punchIns: true, sfx: true, sfxLevel: 8, music: true, musicLevel: 14};
+const DEFAULTS: EditSettings = {tightness: 'natural', removeFillers: true, animation: 'medium', style: 'blueprint', speaker: 'cutout', captions: true, punchIns: true, sfx: true, sfxLevel: 8, music: true, musicLevel: 17};
+/** The music volumes offered before they were changed, and what each is now: an edit saved as Normal is still Normal. */
+const OLD_MUSIC_LEVELS: Record<number, number> = {20: 22, 14: 17, 9: 13};
 
 type Job = {
   name: string;
@@ -69,7 +73,16 @@ type Job = {
   /** The script the take was filmed from, when it came through the Scripts tab. */
   script?: string;
   settings: EditSettings;
-  status: 'running' | 'done' | 'failed';
+  /** 'review': the take is transcribed and the cut is waiting for the creator to look it over and approve it. */
+  status: 'running' | 'done' | 'failed' | 'review';
+  /** This run stops before the cut is made, so the creator can change it first. */
+  cutReview?: boolean;
+  /** The cut was approved by the creator: it is made from cuts.json, not worked out again. */
+  cuts?: boolean;
+  /** Stretches of the take that are out before the cut is worked out: the other openings, when the source is a whole take that holds several. */
+  precut?: {startMs: number; endMs: number}[];
+  /** How the finished edit stood before its cut was opened again, to go back to if the creator leaves the cut alone. */
+  before?: Pick<Job, 'from' | 'steps' | 'startedAt' | 'finishedAt'>;
   from: Step;
   /** Seconds each finished step took, and the line it printed. */
   steps: Partial<Record<Step, {seconds: number; note: string}>>;
@@ -83,10 +96,31 @@ type Job = {
   requests?: {at: number; text: string}[];
   /** The latest post to Instagram, or the attempt at one. */
   instagram?: InstagramPost;
+  /** Handed to the cloud scheduler, to go out by itself. Gone once it has: the outcome is then in `instagram`. */
+  scheduled?: ScheduledPost;
+  /** The caption and comment of a post that was cancelled, so they need not be written again. */
+  draftPost?: {caption: string; comment?: string};
   /** The latest upload to YouTube, or the attempt at one. */
   youtube?: YoutubePost;
+  /** The latest post to the Facebook Page, or the attempt at one. */
+  facebook?: FacebookPost;
   /** Archive style: how the first seconds move. */
   opening?: OpeningKind | 'auto';
+};
+type ScheduledPost = {
+  id: string;
+  /** 'sending': the video is on its way to the cloud. After that, how far the cloud has got with it. */
+  status: 'sending' | scheduler.CloudPost['status'];
+  at: number;
+  caption: string;
+  comment: string;
+  shareToFeed: boolean;
+  username: string;
+  /** Which render of final.mp4 was handed over. */
+  version: number;
+  startedAt: number;
+  /** What went wrong on a try the cloud will make again. */
+  note?: string;
 };
 type InstagramPost = {
   status: instagram.Stage | 'published' | 'failed';
@@ -106,6 +140,8 @@ type InstagramPost = {
   mediaId?: string;
   permalink?: string | null;
   error?: string;
+  /** The scheduled post this came from. */
+  cloudId?: string;
 };
 
 type YoutubePost = {
@@ -114,6 +150,10 @@ type YoutubePost = {
   description: string;
   /** What was asked for at first; once it is up, what YouTube has it as. */
   privacy: youtube.Privacy;
+  /** When YouTube makes it public by itself. Gone once it has. */
+  publishAt?: number;
+  /** Up as private with its publish time cancelled. Posting this version again uses the video that is there. */
+  unscheduled?: boolean;
   /** Which render of final.mp4 was posted (its modified time). */
   version: number;
   startedAt: number;
@@ -122,6 +162,22 @@ type YoutubePost = {
   videoId?: string;
   url?: string;
   /** Something YouTube did that was not asked for, such as keeping the video private. */
+  note?: string;
+  error?: string;
+};
+
+type FacebookPost = {
+  status: facebook.Stage | 'published' | 'failed';
+  caption: string;
+  /** When Facebook publishes it by itself. Gone once it has. */
+  publishAt?: number;
+  /** Which render of final.mp4 was posted (its modified time). */
+  version: number;
+  startedAt: number;
+  finishedAt?: number;
+  page?: string;
+  videoId?: string;
+  url?: string;
   note?: string;
   error?: string;
 };
@@ -136,6 +192,8 @@ const running = new Map<string, {child: ChildProcess; log: string[]; stepStart: 
 const posting = new Set<string>();
 /** Videos being uploaded to YouTube right now. */
 const postingYoutube = new Set<string>();
+/** Videos being sent to Facebook right now. */
+const postingFacebook = new Set<string>();
 /** Videos Instagram may fetch for the length of one post, by an unguessable path under /public. */
 const shared = new Map<string, string>();
 /** Connect flows in progress: the state sent to Instagram, and the video to return to. */
@@ -150,13 +208,36 @@ for (const name of readdirSync(runsDir)) {
   job = load(name);
   if (job?.youtube && job.youtube.status !== 'published' && job.youtube.status !== 'failed')
     save({...job, youtube: {...job.youtube, status: 'failed', finishedAt: Date.now(), error: 'The app was stopped while this video was being uploaded. Check YouTube Studio before posting it again.'}});
+  job = load(name);
+  if (job?.facebook && job.facebook.status !== 'published' && job.facebook.status !== 'failed')
+    save({...job, facebook: {...job.facebook, status: 'failed', publishAt: undefined, finishedAt: Date.now(), error: 'The app was stopped while this video was being posted. Check the Facebook Page, and its scheduled posts, before posting it again.'}});
 }
 
 const finalVersion = (name: string) => Math.round(statSync(path.join(runsDir, name, 'final.mp4')).mtimeMs);
 
+/**
+ * A copy of the finished video fit to send: Instagram wants the index at the front of the file. A heavy file is also
+ * made lighter on the way: Instagram compresses every video it is sent, and a smaller upload is quicker and fails less
+ * often. It is done off to the side, so the app goes on answering while it runs.
+ */
+function prepareUpload(name: string): Promise<string> {
+  const dir = path.join(runsDir, name), final = path.join(dir, 'final.mp4'), upload = path.join(dir, 'instagram.mp4');
+  const heavy = statSync(final).size / Math.max(1, videoLength(name) ?? 1) > 1_250_000;
+  const lighter = heavy ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-c:a', 'copy'] : ['-c', 'copy'];
+  return new Promise<string>((resolve) => {
+    const child = spawn('ffmpeg', ['-v', 'error', '-y', '-i', final, ...lighter, '-movflags', '+faststart', upload]);
+    child.on('error', () => resolve(final));
+    child.on('close', (code) => resolve(code === 0 && existsSync(upload) ? upload : final));
+  });
+}
+const coverOf = (name: string) => {
+  const props = path.join(runsDir, name, 'props.json');
+  return instagram.coverMs(existsSync(props) ? JSON.parse(readFileSync(props, 'utf8')) : null);
+};
+
 /** Post a finished video to Instagram in the background, recording each stage in job.json. */
 function postToInstagram(name: string, caption: string, shareToFeed: boolean, trial?: instagram.Trial, comment = '') {
-  const dir = path.join(runsDir, name), final = path.join(dir, 'final.mp4');
+  const upload = path.join(runsDir, name, 'instagram.mp4');
   const update = (patch: Partial<InstagramPost>) => {
     const job = load(name)!;
     const next = {...job.instagram!, ...patch};
@@ -164,28 +245,17 @@ function postToInstagram(name: string, caption: string, shareToFeed: boolean, tr
   };
   save({...load(name)!, instagram: {status: 'uploading', caption, ...(comment ? {comment} : {}), ...(trial ? {trial: true} : {}), version: finalVersion(name), startedAt: Date.now()}});
   posting.add(name);
-  // Instagram wants the index at the front of the file. A heavy file is also made lighter on the way: Instagram
-  // compresses every video it is sent, and a smaller upload is quicker and fails less often. It is done off to the
-  // side, so the app goes on answering while it runs.
-  const upload = path.join(dir, 'instagram.mp4');
-  const heavy = statSync(final).size / Math.max(1, videoLength(name) ?? 1) > 1_250_000;
-  const lighter = heavy ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '20', '-maxrate', '8M', '-bufsize', '16M', '-pix_fmt', 'yuv420p', '-c:a', 'copy'] : ['-c', 'copy'];
-  const prepared = new Promise<string>((resolve) => {
-    const child = spawn('ffmpeg', ['-v', 'error', '-y', '-i', final, ...lighter, '-movflags', '+faststart', upload]);
-    child.on('error', () => resolve(final));
-    child.on('close', (code) => resolve(code === 0 && existsSync(upload) ? upload : final));
-  });
   let stage: instagram.Stage = 'uploading';
   const key = randomBytes(24).toString('hex');
   const base = instagram.config().publicBaseUrl;
-  prepared
+  prepareUpload(name)
     .then((file) =>
       instagram.publishReel({
         file,
         caption,
         shareToFeed,
         trial,
-        coverMs: instagram.coverMs(existsSync(path.join(dir, 'props.json')) ? JSON.parse(readFileSync(path.join(dir, 'props.json'), 'utf8')) : null),
+        coverMs: coverOf(name),
         publicUrl: base ? () => (shared.set(key, file), `${base}/public/${key}/reel.mp4`) : undefined,
         onStage: (s) => update({status: (stage = s)}),
       }),
@@ -206,6 +276,75 @@ function postToInstagram(name: string, caption: string, shareToFeed: boolean, tr
     });
 }
 
+/** Videos being handed to the cloud scheduler right now. */
+const sending = new Set<string>();
+
+/** Hand a finished video to the cloud scheduler in the background. It then goes out at its time, with this app running or not. */
+function schedulePost(name: string, to: {userId: string; username: string}, post: {at: number; caption: string; comment: string; shareToFeed: boolean}) {
+  const id = randomBytes(24).toString('hex');
+  save({...load(name)!, draftPost: undefined, scheduled: {id, status: 'sending', ...post, username: to.username, version: finalVersion(name), startedAt: Date.now()}});
+  sending.add(name);
+  prepareUpload(name)
+    .then((file) => {
+      if (statSync(file).size > instagram.LIMITS.bytes) throw new Error('The video is over the 300 MB Instagram allows.');
+      return scheduler.send(file, {id, run: name, ...to, ...post, coverMs: coverOf(name)});
+    })
+    .then(
+      () => {
+        const job = load(name)!;
+        save({...job, scheduled: {...job.scheduled!, status: 'scheduled'}});
+      },
+      // Whether the cloud has it is for the cloud to say: syncScheduled asks it, now or when it can next be reached.
+      (err: Error) => {
+        const job = load(name)!;
+        save({...job, scheduled: {...job.scheduled!, note: err.message}});
+      },
+    )
+    .finally(() => {
+      sending.delete(name);
+      rmSync(path.join(runsDir, name, 'instagram.mp4'), {force: true});
+      void syncScheduled();
+    });
+}
+
+let syncing: Promise<void> | null = null;
+/** Bring every scheduled video up to date with what the cloud did with it, including while this app was off. */
+function syncScheduled(): Promise<void> {
+  return (syncing ??= readCloud().catch((err: Error) => console.error('[scheduler]', err.message)).finally(() => (syncing = null)));
+}
+async function readCloud() {
+  const waiting = () => readdirSync(runsDir).map(load).filter((j): j is Job => !!j?.scheduled && !sending.has(j.name));
+  if (!scheduler.configured() || !waiting().length) return;
+  const asked = new Set(waiting().map((j) => j.scheduled!.id));
+  const cloud = new Map((await scheduler.list()).map((p) => [p.id, p]));
+  for (const {name} of waiting()) {
+    // Read again each time round: clearing the last one away took a moment, in which YouTube may have written to this one.
+    const job = load(name), mine = job?.scheduled;
+    if (!job || !mine) continue;
+    const p = cloud.get(mine.id);
+    // Scheduled while the list was on its way: the next look will have it.
+    if (!asked.has(mine.id)) continue;
+    const post: InstagramPost = {status: 'failed', caption: mine.caption, ...(mine.comment ? {comment: mine.comment} : {}), version: mine.version, startedAt: mine.startedAt, finishedAt: Date.now(), username: mine.username, cloudId: mine.id};
+    if (!p) {
+      const error = mine.status === 'sending' ? `It was not scheduled: the video did not reach the cloud.${mine.note ? ` ${mine.note}` : ''}` : 'This post is no longer in the cloud scheduler. Check Instagram before posting it again.';
+      save({...job, scheduled: undefined, instagram: {...post, error}});
+    } else if (p.status === 'published') {
+      const finishedAt = p.finishedAt ?? Date.now();
+      save({...job, scheduled: undefined, publishedAt: finishedAt, instagram: {...post, status: 'published', finishedAt, mediaId: p.mediaId, permalink: p.permalink, commentId: p.commentId, commentError: p.commentError}});
+      await scheduler.remove(p.id);
+    } else if (p.status === 'failed') {
+      save({...job, scheduled: undefined, instagram: {...post, finishedAt: p.finishedAt ?? Date.now(), error: p.error}});
+      await scheduler.remove(p.id);
+    } else save({...job, scheduled: {...mine, status: p.status, at: p.at, note: p.error}});
+  }
+  // A finished post whose record could not be cleared away the last time.
+  for (const p of cloud.values()) if (!asked.has(p.id) && load(p.run)?.instagram?.cloudId === p.id) await scheduler.remove(p.id);
+}
+setInterval(() => void syncScheduled(), 60_000).unref();
+
+/** Why a video that is scheduled cannot be changed, or null if it is not. */
+const heldBySchedule = (name: string) => (load(name)?.scheduled || youtubeWaits(load(name)) || facebookWaits(load(name)) ? 'This video is scheduled. Cancel the schedule first.' : null);
+
 /** What the tests have shown about opening animations, for the step that chooses them. */
 const openingLearned = () =>
   score
@@ -223,12 +362,20 @@ function start(job: Job) {
   if (!s.sfx) args.push('--no-sfx');
   // Edits saved before music existed have no music setting: they get the default.
   if (s.music === false) args.push('--no-music');
-  args.push('--music-level', String(s.musicLevel ?? DEFAULTS.musicLevel));
+  const musicLevel = s.musicLevel ?? DEFAULTS.musicLevel;
+  args.push('--music-level', String(OLD_MUSIC_LEVELS[musicLevel] ?? musicLevel));
   if (s.style === 'cartoon') args.push('--style', 'cartoon');
   // The archive style shows the sources of the script the take was filmed from, when there is one.
   if (s.style === 'archive' || s.style === 'blueprint') args.push('--style', s.style, ...(job.script ? ['--script', job.script] : []), ...(job.opening ? ['--opening', job.opening, ...(openingLearned() ? ['--opening-learned', openingLearned()] : [])] : []));
   if (s.style === 'archive' && s.speaker === 'cutout') args.push('--layouts', 'cutout_over,full_animation');
   if (s.film) args.push('--film', s.film);
+  const cutsFile = path.join(runsDir, job.name, 'cuts.json');
+  if (job.precut?.length) {
+    writeFileSync(path.join(runsDir, job.name, 'precut.json'), JSON.stringify(job.precut));
+    args.push('--pre-cuts', path.join(runsDir, job.name, 'precut.json'));
+  }
+  if (job.cutReview) args.push('--review');
+  else if (job.cuts && existsSync(cutsFile)) args.push('--cuts', cutsFile);
   const child = spawn(path.join(root, 'node_modules/.bin/tsx'), args, {cwd: root, env: process.env});
   const state = {child, log: [] as string[], stepStart: Date.now()};
   running.set(job.name, state);
@@ -255,11 +402,12 @@ function start(job: Job) {
   child.on('close', (code) => {
     running.delete(job.name);
     job.finishedAt = Date.now();
-    job.status = code === 0 ? 'done' : 'failed';
+    job.status = code !== 0 ? 'failed' : job.cutReview ? 'review' : 'done';
+    job.cutReview = undefined;
     if (code !== 0) job.error = state.log.filter((l) => /error|failed|Usage:/i.test(l)).slice(-3).join('\n') || `The edit stopped with code ${code}.`;
     save(job);
     // The words to post it with are written as soon as there is a video to post: once for a script, shared by its versions.
-    if (code === 0 && job.script) void scripts.postCopy(job.script).catch(() => {});
+    if (job.status === 'done' && job.script) void scripts.postCopy(job.script).catch(() => {});
   });
 }
 
@@ -299,24 +447,116 @@ async function postAll(id: string, caption: string, runs: string[], comment = ''
 
 /** Trial reels posted in the last 24 hours, across every test. */
 /** Upload a finished video to YouTube in the background, recording each stage in job.json. */
-function postToYoutube(name: string, title: string, description: string, privacy: youtube.Privacy) {
+function postToYoutube(name: string, title: string, description: string, privacy: youtube.Privacy, publishAt?: number) {
+  const before = load(name)!.youtube, reuse = parkedOnYoutube(name) ? before!.videoId! : null;
   const update = (patch: Partial<YoutubePost>) => {
     const job = load(name)!;
     const next = {...job.youtube!, ...patch};
     // On YouTube for everyone to see counts as published; unlisted and private do not.
     save({...job, youtube: next, ...(next.status === 'published' && next.privacy === 'public' && !job.publishedAt ? {publishedAt: next.finishedAt} : {})});
   };
-  save({...load(name)!, youtube: {status: 'uploading', title, description, privacy, version: finalVersion(name), startedAt: Date.now()}});
+  save({...load(name)!, youtube: {status: 'uploading', title, description, privacy, ...(publishAt ? {publishAt} : {}), version: finalVersion(name), startedAt: Date.now()}});
   postingYoutube.add(name);
   let stage: youtube.Stage = 'uploading';
-  youtube
-    .publishVideo({file: path.join(runsDir, name, 'final.mp4'), title, description, privacy, onStage: (s) => update({status: (stage = s)})})
+  (reuse
+    ? youtube.change(reuse, {title, description, privacy, publishAt})
+    : youtube.publishVideo({file: path.join(runsDir, name, 'final.mp4'), title, description, privacy, publishAt, onStage: (s) => update({status: (stage = s)})})
+  )
     .then(
-      (r) => update({status: 'published', finishedAt: Date.now(), ...r}),
-      (err: Error) => update({status: 'failed', finishedAt: Date.now(), error: err.message + (stage === 'checking' ? '\nThe video may be on YouTube all the same. Check YouTube Studio before posting it again.' : '')}),
+      (r) => update({status: 'published', finishedAt: Date.now(), publishAt: undefined, ...r}),
+      // The video already there is still there, so the next go can use it too.
+      (err: Error) => update(reuse ? {...before, title, description, publishAt: undefined, error: err.message} : {status: 'failed', publishAt: undefined, finishedAt: Date.now(), error: err.message + (stage === 'checking' ? '\nThe video may be on YouTube all the same. Check YouTube Studio before posting it again.' : '')}),
     )
     .finally(() => postingYoutube.delete(name));
 }
+
+/** Whether this version is on YouTube as private with its schedule cancelled, there to be used again. */
+const parkedOnYoutube = (name: string) => {
+  const y = load(name)?.youtube;
+  return !!(y?.status === 'published' && y.unscheduled && y.videoId && y.version === finalVersion(name));
+};
+/** When YouTube makes this video public, if it is waiting there for that. */
+const youtubeWaits = (job: Job | null) => (job?.youtube?.status === 'published' && job.youtube.publishAt) || null;
+
+/** When each video waiting on YouTube was last looked at. */
+const lookedAt = new Map<string, number>();
+/** Follow videos YouTube is to make public by itself: note when it has, and any change made in YouTube Studio. */
+async function followYoutube() {
+  for (const name of readdirSync(runsDir)) {
+    const waiting = load(name)?.youtube;
+    if (waiting?.status !== 'published' || !waiting.publishAt || !waiting.videoId || postingYoutube.has(name)) continue;
+    // Every minute once it is due; now and then before that.
+    if (Date.now() < waiting.publishAt && Date.now() - (lookedAt.get(name) ?? 0) < 5 * 60_000) continue;
+    lookedAt.set(name, Date.now());
+    try {
+      const seen = await youtube.look(waiting.videoId);
+      const job = load(name);
+      if (job?.youtube?.videoId !== waiting.videoId) continue;
+      if (!seen) save({...job, youtube: {...job.youtube, publishAt: undefined, note: 'This video is no longer on YouTube.'}});
+      else if (seen.privacy !== 'private') {
+        // A video that has been edited again since is a new draft, whatever became of the old one.
+        const same = !running.has(name) && existsSync(path.join(runsDir, name, 'final.mp4')) && finalVersion(name) === job.youtube.version;
+        save({...job, youtube: {...job.youtube, privacy: seen.privacy, publishAt: undefined, finishedAt: Math.min(waiting.publishAt, Date.now())}, ...(seen.privacy === 'public' && same && !job.publishedAt ? {publishedAt: Math.min(waiting.publishAt, Date.now())} : {})});
+      } else if (seen.publishAt !== waiting.publishAt) save({...job, youtube: {...job.youtube, publishAt: seen.publishAt, ...(seen.publishAt ? {} : {unscheduled: true, note: 'The publish time was removed in YouTube Studio, so this video stays private.'})}});
+    } catch (err) {
+      console.error('[youtube]', (err as Error).message);
+    }
+  }
+}
+setInterval(() => void followYoutube(), 60_000).unref();
+
+/** Post a finished video to the Facebook Page in the background, recording each stage in job.json. */
+function postToFacebook(name: string, caption: string, publishAt?: number) {
+  const update = (patch: Partial<FacebookPost>) => {
+    const job = load(name)!;
+    const next = {...job.facebook!, ...patch};
+    save({...job, facebook: next, ...(next.status === 'published' && !next.publishAt && !job.publishedAt ? {publishedAt: next.finishedAt} : {})});
+  };
+  const now = load(name)!;
+  save({...now, ...(now.draftPost ? {draftPost: {...now.draftPost, caption}} : {}), facebook: {status: 'uploading', caption, ...(publishAt ? {publishAt} : {}), version: finalVersion(name), startedAt: Date.now()}});
+  postingFacebook.add(name);
+  let stage: facebook.Stage = 'uploading';
+  facebook
+    .publishReel({file: path.join(runsDir, name, 'final.mp4'), caption, publishAt, onStage: (s) => update({status: (stage = s)})})
+    .then(
+      (r) => update({status: 'published', finishedAt: Date.now(), ...r}),
+      (err: Error) => update({status: 'failed', publishAt: undefined, finishedAt: Date.now(), error: err.message + (stage === 'publishing' ? '\nFacebook may have taken it all the same. Check the Page, and its scheduled posts, before posting it again.' : '')}),
+    )
+    .finally(() => postingFacebook.delete(name));
+}
+
+/** When Facebook publishes this video, if it is waiting there for that. */
+const facebookWaits = (job: Job | null) => (job?.facebook?.status === 'published' && job.facebook.publishAt) || null;
+
+/** When each video waiting on Facebook was last looked at. */
+const lookedAtFacebook = new Map<string, number>();
+/** Follow videos Facebook is to publish by itself: note when it has, and any change made in Meta Business Suite. */
+async function followFacebook() {
+  for (const name of readdirSync(runsDir)) {
+    const before = load(name), due = facebookWaits(before), videoId = before?.facebook?.videoId;
+    if (!due || !videoId || postingFacebook.has(name)) continue;
+    if (Date.now() < due && Date.now() - (lookedAtFacebook.get(name) ?? 0) < 5 * 60_000) continue;
+    lookedAtFacebook.set(name, Date.now());
+    try {
+      const seen = await facebook.look(videoId);
+      const job = load(name);
+      // Moved, cancelled or posted again while Facebook was answering: that is newer than the answer.
+      if (job?.facebook?.videoId !== videoId || job.facebook.publishAt !== due) continue;
+      const post = {...job.facebook, publishAt: undefined};
+      if (!seen) save({...job, facebook: {...post, status: 'failed', error: 'This video is no longer on Facebook. It was deleted there before it went out.'}});
+      else if (seen.state === 'failed') save({...job, facebook: {...post, status: 'failed', finishedAt: Date.now(), error: seen.error ?? 'Facebook could not publish the video.'}});
+      else if (seen.state === 'published') {
+        const finishedAt = Math.min(due, Date.now());
+        // A video that has been edited again since is a new draft, whatever became of the old one.
+        const same = !running.has(name) && existsSync(path.join(runsDir, name, 'final.mp4')) && finalVersion(name) === post.version;
+        save({...job, facebook: {...post, note: undefined, finishedAt}, ...(same && !job.publishedAt ? {publishedAt: finishedAt} : {})});
+      } else if (seen.state === 'scheduled' && ((seen.publishAt && seen.publishAt !== due) || post.note)) save({...job, facebook: {...post, note: undefined, publishAt: seen.publishAt ?? due}});
+    } catch (err) {
+      console.error('[facebook]', (err as Error).message);
+    }
+  }
+}
+setInterval(() => void followFacebook(), 60_000).unref();
 
 const trialsToday = () => trials.list().flatMap((e) => e.variants).filter((v) => v.postedAt && Date.now() - v.postedAt < 24 * 3_600_000).length + [...posting].filter((n) => load(n)?.instagram?.trial).length;
 
@@ -344,7 +584,7 @@ function testable() {
   return readdirSync(runsDir)
     .filter((n) => !used.has(n) && !running.has(n) && !posting.has(n) && existsSync(path.join(runsDir, n, 'final.mp4')))
     .map((n) => ({name: n, job: load(n), version: finalVersion(n)}))
-    .filter((r) => r.job && r.job.instagram?.status !== 'published')
+    .filter((r) => r.job && !r.job.scheduled && r.job.instagram?.status !== 'published')
     .sort((a, b) => b.job!.startedAt - a.job!.startedAt)
     .map((r) => ({name: r.name, version: r.version}));
 }
@@ -372,8 +612,10 @@ type Production = {
   status: 'splitting' | 'editing' | 'captioning' | 'testing' | 'done' | 'failed';
   /** What the versions differ in: the opening line that was said (one version per opening filmed), or the animation over one opening. */
   test?: 'hook' | 'opening' | 'none';
+  /** Each version stops before its cut is made, for the creator to look it over. A version made from another's edit shares that one's cut. */
+  review?: boolean;
   /** A version with an opening is cut from the first version's edit: only its opening is drawn again. */
-  variants: {label: string; source: string; run: string; opening?: OpeningKind | 'auto'}[];
+  variants: {label: string; source: string; run: string; opening?: OpeningKind | 'auto'; precut?: {startMs: number; endMs: number}[]}[];
   /** The animated versions have been added, once the first edit showed which openings fit the story. */
   expanded?: boolean;
   /** Openings that were written but not found in the take. */
@@ -412,7 +654,7 @@ function split(p: Production) {
   child.stderr?.on('data', (c) => (log += c));
   child.on('close', (code) => {
     splitting.delete(p.id);
-    const plan: {found: {index: number; own?: true}[]} | null = code === 0 && existsSync(path.join(out, 'split.json')) ? JSON.parse(readFileSync(path.join(out, 'split.json'), 'utf8')) : null;
+    const plan: {found: {index: number; own?: true; startMs: number; endMs: number}[]; bodyStartMs: number} | null = code === 0 && existsSync(path.join(out, 'split.json')) ? JSON.parse(readFileSync(path.join(out, 'split.json'), 'utf8')) : null;
     if (!plan) {
       // Say the reason, not the last line of the crash (which is only the Node.js version).
       const why = /No space left on device|ENOSPC/.test(log) ? 'This computer has run out of disk space. Free up a few gigabytes, then upload the take again.'
@@ -421,8 +663,16 @@ function split(p: Production) {
     }
     // A take is always made into a video. With no written opening in it, the whole take is the one version.
     const versions = plan.found.length
-      ? plan.found.map((f, i) => ({label: f.own ? (plan.found.filter((x) => x.own).length > 1 ? `your own ${plan.found.slice(0, i + 1).filter((x) => x.own).length}` : 'your own') : hooks[f.index].type, source: path.join(out, `variant-${f.index}.mp4`), letter: 'abcdefgh'[f.index]}))
-      : [{label: 'your own', source: p.source, letter: 'a'}];
+      ? plan.found.map((f, i) => ({
+          label: f.own ? (plan.found.filter((x) => x.own).length > 1 ? `your own ${plan.found.slice(0, i + 1).filter((x) => x.own).length}` : 'your own') : hooks[f.index].type,
+          letter: 'abcdefgh'[f.index],
+          // When the creator is going to look the cut over, they are shown the whole take, with the other openings
+          // as cuts they can change. Otherwise the version is cut out of the take here.
+          ...(p.review
+            ? {source: p.source, precut: [{startMs: 0, endMs: Math.max(0, f.startMs - 150)}, {startMs: f.endMs, endMs: plan.bodyStartMs}].filter((r) => r.endMs - r.startMs > 40)}
+            : {source: path.join(out, `variant-${f.index}.mp4`), precut: undefined}),
+        }))
+      : [{label: 'your own', source: p.source, letter: 'a', precut: undefined}];
     // Names that are free, so an earlier take of the same script is not overwritten.
     let base = safeName(p.script).slice(0, 34);
     const letters = p.test === 'opening' ? [...'abc'] : p.test === 'none' ? ['a'] : versions.map((v) => v.letter);
@@ -432,12 +682,12 @@ function split(p: Production) {
     // A test of the opening animation is made from one opening line: the first one said. Its other versions are added when this one is edited.
     // With no test asked for, it is one video and stays one: the first opening line, with the opening that fits best.
     if (p.test === 'opening' || p.test === 'none') {
-      patchProduction(p.id, {status: 'editing', variants: [{label: p.test === 'none' ? 'the video' : 'best fit', source: versions[0].source, run: `${base}-a`, opening: 'auto'}], missed: []});
+      patchProduction(p.id, {status: 'editing', variants: [{label: p.test === 'none' ? 'the video' : 'best fit', source: versions[0].source, precut: versions[0].precut, run: `${base}-a`, opening: 'auto'}], missed: []});
       return void tick();
     }
     patchProduction(p.id, {
       status: 'editing',
-      variants: versions.map((v) => ({label: v.label, source: v.source, run: `${base}-${v.letter}`})),
+      variants: versions.map((v) => ({label: v.label, source: v.source, precut: v.precut, run: `${base}-${v.letter}`})),
       missed: hooks.filter((_, i) => !plan.found.some((f) => f.index === i)).map((h) => h.type),
     });
     void tick();
@@ -468,10 +718,10 @@ function advance(p: Production) {
       return start({name: next.run, source: next.source, script: p.script, settings: p.settings, opening: next.opening, status: 'running', from: 'composite', steps: kept, startedAt: Date.now()});
     }
     mkdirSync(dir, {recursive: true});
-    return start({name: next.run, source: next.source, script: p.script, settings: p.settings, opening: next.opening, status: 'running', from: 'transcribe', steps: {}, startedAt: Date.now()});
+    return start({name: next.run, source: next.source, script: p.script, settings: p.settings, opening: next.opening, precut: next.precut, status: 'running', cutReview: p.review || undefined, from: 'transcribe', steps: {}, startedAt: Date.now()});
   }
-  // An edit still marked as running is not this app's to judge: wait for it.
-  if (p.variants.some((v) => load(v.run)?.status === 'running')) return;
+  // An edit still marked as running is not this app's to judge: wait for it. So is one whose cut the creator has yet to approve.
+  if (p.variants.some((v) => ['running', 'review'].includes(load(v.run)?.status ?? ''))) return;
   const ok = p.variants.filter((v) => load(v.run)?.status === 'done' && existsSync(path.join(runsDir, v.run, 'final.mp4')));
   if (!ok.length) return patchProduction(p.id, {status: 'failed', error: `The take was cut, but ${p.variants.length > 1 ? 'none of its versions' : 'it'} could not be edited. Open ${p.variants.length > 1 ? 'them' : 'it'} under Videos to see what went wrong.`});
   // One video is still a video: it is finished, there is just no test to run on it.
@@ -665,7 +915,7 @@ function view(name: string) {
   const cut = read<{durationMs: number; segments: unknown[]; removed: {fillers: number; retakeWords: number; silenceMs: number}}>('cut.json');
   const timeline = read<{directedBy: string; scenes: unknown[]}>('timeline.json');
   const sfx = read<unknown[]>('sfx.json');
-  const music = read<{track: string}>('music.json');
+  const music = read<{track: string; mood?: string}>('music.json');
   const final = path.join(dir, 'final.mp4');
   return {
     name,
@@ -673,6 +923,7 @@ function view(name: string) {
     live: running.has(name),
     posting: posting.has(name),
     postingYoutube: postingYoutube.has(name),
+    postingFacebook: postingFacebook.has(name),
     log: running.get(name)?.log.slice(-12) ?? [],
     hasFinal: existsSync(final),
     version: existsSync(final) ? Math.round(statSync(final).mtimeMs) : 0,
@@ -681,7 +932,7 @@ function view(name: string) {
     scenes: timeline?.scenes.length ?? null,
     directedBy: timeline?.directedBy ?? null,
     sfxCues: sfx?.length ?? null,
-    music: music?.track ?? null,
+    music: music ? (music.mood ? `${music.track} (${music.mood})` : music.track) : null,
     /** The title, description and first comment written for this video's script. */
     copy: job?.script ? scripts.savedCopy(job.script) : null,
     writingCopy: !!job?.script && scripts.copyBusy(job.script),
@@ -798,7 +1049,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && parts.length === 0) return sendFile(req, res, path.join(root, 'src/server/ui.html'), 'text/html; charset=utf-8');
 
     if (parts[0] === 'media' && parts.length === 3 && req.method === 'GET') {
-      const types: Record<string, string> = {'final.mp4': 'video/mp4', 'stills.png': 'image/png', 'thumb.jpg': 'image/jpeg'};
+      const types: Record<string, string> = {'final.mp4': 'video/mp4', 'preview.mp4': 'video/mp4', 'stills.png': 'image/png', 'thumb.jpg': 'image/jpeg'};
       const name = safeName(parts[1]);
       if (!types[parts[2]] || name !== parts[1]) return json(res, 404, {error: 'Not found'});
       if (parts[2] === 'thumb.jpg') {
@@ -812,7 +1063,7 @@ const server = createServer(async (req, res) => {
 
     if (parts[0] !== 'api') return json(res, 404, {error: 'Not found'});
 
-    if (parts[1] === 'instagram' && parts.length === 2 && req.method === 'GET') return json(res, 200, {...(await instagram.status()), limits: instagram.LIMITS});
+    if (parts[1] === 'instagram' && parts.length === 2 && req.method === 'GET') return json(res, 200, {...(await instagram.status()), limits: instagram.LIMITS, canSchedule: scheduler.configured()});
     if (parts[1] === 'instagram' && parts[2] === 'disconnect' && req.method === 'POST') {
       if (posting.size) return json(res, 409, {error: 'A video is being posted. Wait for it to finish.'});
       instagram.disconnect();
@@ -825,6 +1076,8 @@ const server = createServer(async (req, res) => {
       youtube.disconnect();
       return json(res, 200, youtube.status());
     }
+
+    if (parts[1] === 'facebook' && parts.length === 2 && req.method === 'GET') return json(res, 200, await facebook.status());
 
     if (parts[1] === 'runs' && parts.length === 2 && req.method === 'GET') {
       const names = readdirSync(runsDir).filter((n) => statSync(path.join(runsDir, n)).isDirectory());
@@ -843,7 +1096,7 @@ const server = createServer(async (req, res) => {
     }
 
     if (parts[1] === 'runs' && parts.length === 2 && req.method === 'POST') {
-      const b = await body<{upload: string; name: string; settings: Partial<EditSettings>}>(req);
+      const b = await body<{upload: string; name: string; review?: boolean; settings: Partial<EditSettings>}>(req);
       const source = path.join(uploadsDir, path.basename(b.upload ?? ''));
       const name = safeName(b.name ?? '');
       if (!b.upload || !existsSync(source)) return json(res, 400, {error: 'Upload a take first.'});
@@ -851,7 +1104,7 @@ const server = createServer(async (req, res) => {
       if (existsSync(path.join(runsDir, name))) return json(res, 409, {error: `There is already an edit called "${name}". Pick another name.`});
       if (running.size) return json(res, 409, {error: `"${[...running.keys()][0]}" is still editing. One edit runs at a time.`});
       mkdirSync(path.join(runsDir, name), {recursive: true});
-      start({name, source, settings: {...DEFAULTS, ...b.settings}, status: 'running', from: 'transcribe', steps: {}, startedAt: Date.now()});
+      start({name, source, settings: {...DEFAULTS, ...b.settings}, status: 'running', cutReview: b.review === true || undefined, from: 'transcribe', steps: {}, startedAt: Date.now()});
       return json(res, 200, {name});
     }
 
@@ -927,13 +1180,13 @@ const server = createServer(async (req, res) => {
     }
     // A take of a script: the app cuts it into a version per opening, edits them, and tests them.
     if (parts[1] === 'productions' && parts.length === 2 && req.method === 'POST') {
-      const b = await body<{upload?: string; script?: string; test?: string; settings?: Partial<EditSettings>}>(req);
+      const b = await body<{upload?: string; script?: string; test?: string; review?: boolean; settings?: Partial<EditSettings>}>(req);
       const source = path.join(uploadsDir, path.basename(b.upload ?? ''));
       const script = scripts.loadScript(safeName(b.script ?? ''));
       if (!b.upload || !existsSync(source)) return json(res, 400, {error: 'Upload a take first.'});
       const test = b.test === 'opening' ? ('opening' as const) : b.test === 'none' ? ('none' as const) : ('hook' as const);
       if (!script || scripts.takeHooks(script.id).length < 2) return json(res, 400, {error: 'Pick a script that has its three openings written.'});
-      const p: Production = {id: `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`, script: script.id, title: script.idea.title, source, test, settings: {...DEFAULTS, ...b.settings, ...(test !== 'hook' ? {style: b.settings?.style === 'blueprint' ? ('blueprint' as const) : ('archive' as const)} : {})}, createdAt: Date.now(), status: 'splitting', variants: []};
+      const p: Production = {id: `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`, script: script.id, title: script.idea.title, source, test, ...(b.review === true ? {review: true} : {}), settings: {...DEFAULTS, ...b.settings, ...(test !== 'hook' ? {style: b.settings?.style === 'blueprint' ? ('blueprint' as const) : ('archive' as const)} : {})}, createdAt: Date.now(), status: 'splitting', variants: []};
       const a = loadAuto();
       saveAuto({...a, productions: [...a.productions, p]});
       void tick();
@@ -1024,9 +1277,18 @@ const server = createServer(async (req, res) => {
       if (running.has(name)) return json(res, 409, {error: 'This video is still editing. Stop the edit first.'});
       if (posting.has(name)) return json(res, 409, {error: 'This video is being posted to Instagram. Wait for it to finish.'});
       if (postingYoutube.has(name)) return json(res, 409, {error: 'This video is being uploaded to YouTube. Wait for it to finish.'});
+      if (postingFacebook.has(name)) return json(res, 409, {error: 'This video is being posted to Facebook. Wait for it to finish.'});
+      const held = heldBySchedule(name);
+      if (held) return json(res, 409, {error: held});
       // A version that goes missing while its take is being worked on would be edited all over again.
       const take = loadAuto().productions.find((p) => ['splitting', 'editing', 'captioning'].includes(p.status) && p.variants.some((v) => v.run === name));
-      if (take) return json(res, 409, {error: `The app is still editing the versions of "${take.title}". Delete this one when they have finished.`});
+      // One that is only waiting for its cut to be approved, or that stopped, is not being worked on: it can go, and its take forgets it.
+      const idle = ['review', 'failed'].includes(load(name)?.status ?? '');
+      if (take && !idle) return json(res, 409, {error: `The app is still editing the versions of "${take.title}". Delete this one when they have finished.`});
+      if (take) {
+        const left = take.variants.filter((v) => v.run !== name), now = loadAuto();
+        saveAuto({...now, productions: left.length ? now.productions.map((p) => (p.id === take.id ? {...p, variants: left} : p)) : now.productions.filter((p) => p.id !== take.id)});
+      }
       const test = trials.list().map(syncTrial).find((e) => e.variants.some((v) => v.run === name && !v.mediaId));
       if (test) return json(res, 409, {error: `This video is a version in the test "${test.name}" and has not been posted yet. Delete the test first.`});
       const trash = path.join(root, '.trash', 'runs');
@@ -1054,36 +1316,124 @@ const server = createServer(async (req, res) => {
       return json(res, 200, view(name));
     }
 
-    // Post the finished video to Instagram as a Reel. It answers at once; the post carries on in the background.
-    if (parts[3] === 'instagram' && req.method === 'POST') {
-      const b = await body<{caption?: string; comment?: string; shareToFeed?: boolean}>(req);
-      const caption = (b.caption ?? '').trim(), comment = (b.comment ?? '').trim();
-      if (running.has(name)) return json(res, 409, {error: 'This video is still editing.'});
-      if (posting.has(name)) return json(res, 409, {error: 'This video is already being posted.'});
-      if (!existsSync(path.join(runsDir, name, 'final.mp4'))) return json(res, 409, {error: 'There is no finished video to post yet.'});
-      if (job.instagram?.status === 'published' && job.instagram.version === finalVersion(name)) return json(res, 409, {error: 'This version of the video is already on Instagram.'});
-      if (trials.inUse().has(name)) return json(res, 409, {error: 'This video is part of a test. Post it from the test, so it goes out as a trial reel.'});
-      const problem = instagram.captionProblem(caption) ?? instagram.commentProblem(comment);
+    // Move a scheduled video to another time, or cancel it: everywhere it is waiting, or only on the platform named.
+    if (parts[3] === 'schedule' && (req.method === 'PATCH' || req.method === 'DELETE')) {
+      const b = await body<{at?: number; only?: 'instagram' | 'youtube' | 'facebook'}>(req), moving = req.method === 'PATCH';
+      if (sending.has(name) || postingYoutube.has(name) || postingFacebook.has(name)) return json(res, 409, {error: 'The video is still being sent. Wait for it to arrive.'});
+      const now = load(name)!;
+      const on = (k: typeof b.only) => !b.only || b.only === k;
+      const mine = on('instagram') ? now.scheduled : undefined, onYoutube = on('youtube') ? youtubeWaits(now) : null, onFacebook = on('facebook') ? facebookWaits(now) : null;
+      if (!mine && !onYoutube && !onFacebook) return json(res, 409, {error: 'This video is not scheduled.'});
+      const problem = moving ? ((mine ? scheduler.timeProblem(b.at) : null) ?? (onYoutube ? youtube.timeProblem(b.at) : null) ?? (onFacebook ? facebook.timeProblem(b.at) : null)) : null;
       if (problem) return json(res, 400, {error: problem});
-      if (!(await instagram.status()).connected) return json(res, 409, {error: 'Connect Instagram first.'});
-      postToInstagram(name, caption, b.shareToFeed !== false, undefined, comment);
+      // Found out before any is touched, so one is not changed without the others.
+      if (onYoutube && !youtube.canManage()) return json(res, 409, {error: youtube.SIGN_IN_AGAIN});
+      // What has been changed so far, to say so if a later one fails.
+      const changed: string[] = [], partly = (platform: string, err: unknown) => (changed.length ? `${changed.join(' and ')} ${changed.length > 1 ? 'were' : 'was'} ${moving ? 'moved' : 'cancelled'}, but ${platform} was not. ` : '') + (err as Error).message;
+      // Facebook first: it is the one that may refuse a change, and then nothing else has been touched.
+      if (onFacebook) {
+        const videoId = now.facebook!.videoId!;
+        try {
+          if (moving) {
+            const publishAt = await facebook.move(videoId, b.at!);
+            const j = load(name)!;
+            save({...j, facebook: {...j.facebook!, publishAt, note: undefined}});
+          } else {
+            await facebook.cancel(videoId);
+            const j = load(name)!;
+            // It is deleted there, so nothing is left to say about it but its words.
+            save({...j, facebook: undefined, draftPost: {...j.draftPost, caption: now.facebook!.caption}});
+          }
+        } catch (err) {
+          return json(res, 409, {error: (err as Error).message});
+        }
+        changed.push('Facebook');
+      }
+      if (onYoutube) {
+        try {
+          const r = await youtube.change(now.youtube!.videoId!, moving ? {publishAt: b.at} : {});
+          const j = load(name)!;
+          save({...j, youtube: {...j.youtube!, publishAt: r.publishAt, note: undefined, unscheduled: moving ? undefined : true}});
+        } catch (err) {
+          return json(res, 409, {error: partly('YouTube', err)});
+        }
+        changed.push('YouTube');
+      }
+      if (mine) {
+        try {
+          if (moving) {
+            const p = await scheduler.move(mine.id, b.at!);
+            const j = load(name)!;
+            if (j.scheduled?.id === mine.id) save({...j, scheduled: {...j.scheduled, status: p.status, at: p.at, note: undefined}});
+          } else {
+            const gone = await scheduler.remove(mine.id);
+            const j = load(name)!;
+            if (j.scheduled?.id === mine.id && (gone || mine.status === 'sending')) save({...j, scheduled: undefined, draftPost: {caption: mine.caption, comment: mine.comment}});
+            else await syncScheduled();
+          }
+        } catch (err) {
+          return json(res, 409, {error: partly('Instagram', err)});
+        }
+      }
       return json(res, 200, view(name));
     }
 
-    // Upload the finished video to YouTube. It answers at once; the upload carries on in the background.
-    if (parts[3] === 'youtube' && req.method === 'POST') {
-      const b = await body<{title?: string; description?: string; privacy?: string}>(req);
-      const title = (b.title ?? '').trim(), description = (b.description ?? '').trim();
-      const privacy = youtube.PRIVACY.find((p) => p === b.privacy);
-      if (!privacy) return json(res, 400, {error: 'Choose who can see the video.'});
-      if (running.has(name)) return json(res, 409, {error: 'This video is still editing.'});
-      if (postingYoutube.has(name)) return json(res, 409, {error: 'This video is already being uploaded.'});
-      if (!existsSync(path.join(runsDir, name, 'final.mp4'))) return json(res, 409, {error: 'There is no finished video to post yet.'});
-      if (job.youtube?.status === 'published' && job.youtube.version === finalVersion(name)) return json(res, 409, {error: 'This version of the video is already on YouTube.'});
-      const problem = youtube.titleProblem(title) ?? youtube.descriptionProblem(description);
+    // Post the finished video to Instagram, YouTube, Facebook or any of them together, now or at one time to come. Everything is checked before
+    // anything is sent. It answers at once; the posts carry on in the background.
+    if (parts[3] === 'post' && req.method === 'POST') {
+      const b = await body<{at?: number; instagram?: {caption?: string; comment?: string; shareToFeed?: boolean}; youtube?: {title?: string; description?: string; privacy?: string}; facebook?: {caption?: string}}>(req);
+      const later = b.at !== undefined, ig = b.instagram, yt = b.youtube, fb = b.facebook, words = (fb?.caption ?? '').trim();
+      const caption = (ig?.caption ?? '').trim(), comment = (ig?.comment ?? '').trim(), title = (yt?.title ?? '').trim(), description = (yt?.description ?? '').trim();
+      // A video with a publish time ends up public: that is what the time is for.
+      const privacy = later ? 'public' : youtube.PRIVACY.find((p) => p === yt?.privacy);
+      if (!ig && !yt && !fb) return json(res, 400, {error: 'Choose where to post it.'});
+      const blocked = () => {
+        const now = load(name)!;
+        if (running.has(name)) return 'This video is still editing.';
+        if (!existsSync(path.join(runsDir, name, 'final.mp4'))) return 'There is no finished video to post yet.';
+        const version = finalVersion(name);
+        if (ig && posting.has(name)) return 'This video is already being posted to Instagram.';
+        if (ig && now.scheduled) return 'This video is already scheduled for Instagram.';
+        if (ig && now.instagram?.status === 'published' && now.instagram.version === version) return 'This version of the video is already on Instagram.';
+        if (ig && trials.inUse().has(name)) return 'This video is part of a test. Post it from the test, so it goes out as a trial reel.';
+        if (yt && postingYoutube.has(name)) return 'This video is already being uploaded to YouTube.';
+        if (yt && now.youtube?.status === 'published' && now.youtube.version === version && !parkedOnYoutube(name)) return 'This version of the video is already on YouTube.';
+        if (fb && postingFacebook.has(name)) return 'This video is already being posted to Facebook.';
+        if (fb && facebookWaits(now)) return 'This video is already scheduled for Facebook.';
+        if (fb && now.facebook?.status === 'published' && now.facebook.version === version) return 'This version of the video is already on Facebook.';
+        return null;
+      };
+      const stop = blocked();
+      if (stop) return json(res, 409, {error: stop});
+      const problem =
+        (ig ? (instagram.captionProblem(caption) ?? instagram.commentProblem(comment) ?? (later ? scheduler.timeProblem(b.at) : null)) : null) ??
+        (yt ? (youtube.titleProblem(title) ?? youtube.descriptionProblem(description) ?? (later ? youtube.timeProblem(b.at) : null)) : null) ??
+        (yt && !privacy ? 'Choose who can see the video on YouTube.' : null) ??
+        (fb ? (facebook.lengthProblem(videoLength(name)) ?? (later ? facebook.timeProblem(b.at) : null)) : null);
       if (problem) return json(res, 400, {error: problem});
-      if (!youtube.status().connected) return json(res, 409, {error: 'Connect YouTube first.'});
-      postToYoutube(name, title, description, privacy);
+      if (yt && !youtube.status().connected) return json(res, 409, {error: 'Connect YouTube first.'});
+      if (yt && parkedOnYoutube(name) && !youtube.canManage()) return json(res, 409, {error: youtube.SIGN_IN_AGAIN});
+      if (fb) {
+        const page = await facebook.status();
+        if (!page.connected) return json(res, 409, {error: page.error ? `Facebook did not accept the connection. ${page.error}` : 'Connect Facebook first.'});
+      }
+      let to: {userId: string; username: string} | null = null;
+      if (ig) {
+        if (!(await instagram.status()).connected) return json(res, 409, {error: 'Connect Instagram first.'});
+        if (later) {
+          if (!scheduler.configured()) return json(res, 409, {error: 'The cloud scheduler is not set up. Run npm run scheduler:setup, then restart the app.'});
+          to = (await instagram.target())!;
+          const cannot = await scheduler.problem(to.userId, b.at!);
+          if (cannot) return json(res, 409, {error: cannot});
+        }
+      }
+      // Asked again: checking took a moment, and a second press may have got here first.
+      const since = blocked();
+      if (since) return json(res, 409, {error: since});
+      if (ig && to) schedulePost(name, to, {at: b.at!, caption, comment, shareToFeed: ig.shareToFeed !== false});
+      else if (ig) postToInstagram(name, caption, ig.shareToFeed !== false, undefined, comment);
+      if (yt) postToYoutube(name, title, description, privacy!, b.at);
+      if (fb) postToFacebook(name, words, b.at);
       return json(res, 200, view(name));
     }
 
@@ -1103,6 +1453,9 @@ const server = createServer(async (req, res) => {
       if (running.size) return json(res, 409, {error: `"${[...running.keys()][0]}" is still editing. One edit runs at a time.`});
       if (posting.has(name)) return json(res, 409, {error: 'This video is being posted to Instagram. Wait for it to finish.'});
       if (postingYoutube.has(name)) return json(res, 409, {error: 'This video is being uploaded to YouTube. Wait for it to finish.'});
+      if (postingFacebook.has(name)) return json(res, 409, {error: 'This video is being posted to Facebook. Wait for it to finish.'});
+      const held = heldBySchedule(name);
+      if (held) return json(res, 409, {error: held});
       if (!existsSync(job.source)) return json(res, 409, {error: 'The original take is no longer on this machine.'});
       const settings = {...job.settings, ...b.settings};
       const from = b.from && STEPS.includes(b.from) ? b.from : redoFrom(job.settings, settings);
@@ -1112,7 +1465,59 @@ const server = createServer(async (req, res) => {
         return json(res, 200, {...view(name), unchanged: true});
       }
       const kept = Object.fromEntries(STEPS.slice(0, STEPS.indexOf(from)).filter((s) => job.steps[s]).map((s) => [s, job.steps[s]]));
-      start({...job, settings, requests, from, steps: kept, status: 'running', approved: false, publishedAt: undefined, startedAt: Date.now(), finishedAt: undefined, error: undefined});
+      // A cut the creator approved is kept through a re-edit, unless the change asks for the cut to be worked out again.
+      const cuts = job.cuts && redoFrom(job.settings, settings) !== 'cut' ? true : undefined;
+      start({...job, settings, requests, cuts, cutReview: undefined, from, steps: kept, status: 'running', approved: false, publishedAt: undefined, startedAt: Date.now(), finishedAt: undefined, error: undefined});
+      return json(res, 200, view(name));
+    }
+
+    // The cut, before it is made: what the app would remove, and what the creator has changed it to.
+    const proposalFile = path.join(runsDir, name, 'cut.proposal.json'), cutsFile = path.join(runsDir, name, 'cuts.json');
+    if (parts[3] === 'cut' && parts.length === 4 && req.method === 'GET') {
+      if (!existsSync(proposalFile)) return json(res, 404, {error: 'The cut for this video has not been worked out yet.'});
+      const approved = job.cuts && existsSync(cutsFile) ? (JSON.parse(readFileSync(cutsFile, 'utf8')).remove as unknown[]) : null;
+      return json(res, 200, {...JSON.parse(readFileSync(proposalFile, 'utf8')), approved, waiting: job.status === 'review', hasFinal: existsSync(path.join(runsDir, name, 'final.mp4')), version: Math.round(statSync(proposalFile).mtimeMs)});
+    }
+    // Approve the cut: it is made as given, and the rest of the edit follows.
+    if (parts[3] === 'cut' && parts.length === 4 && req.method === 'POST') {
+      const b = await body<{remove?: {startMs?: number; endMs?: number; why?: string}[]}>(req);
+      if (job.status !== 'review' || !existsSync(proposalFile)) return json(res, 409, {error: 'This video is not waiting for its cut to be approved.'});
+      if (running.size) return json(res, 409, {error: `"${[...running.keys()][0]}" is still editing. One edit runs at a time. Approve this cut when it has finished.`});
+      if (!existsSync(job.source)) return json(res, 409, {error: 'The original take is no longer on this machine.'});
+      const total: number = JSON.parse(readFileSync(proposalFile, 'utf8')).durationMs;
+      const remove = (Array.isArray(b.remove) ? b.remove : [])
+        .map((r) => ({startMs: Math.max(0, Math.round(Number(r.startMs))), endMs: Math.min(total, Math.round(Number(r.endMs))), why: String(r.why ?? 'manual').slice(0, 12)}))
+        .filter((r) => Number.isFinite(r.startMs) && Number.isFinite(r.endMs) && r.endMs > r.startMs)
+        .sort((x, y) => x.startMs - y.startMs);
+      let kept = total, at = 0;
+      for (const r of remove) {
+        kept -= Math.max(0, r.endMs - Math.max(at, r.startMs));
+        at = Math.max(at, r.endMs);
+      }
+      if (kept < 1000) return json(res, 400, {error: 'This cut leaves less than a second of the take. Keep some of it.'});
+      writeFileSync(cutsFile, JSON.stringify({approvedAt: Date.now(), remove}, null, 2));
+      const steps = job.steps.transcribe ? {transcribe: job.steps.transcribe} : {};
+      start({...job, cuts: true, cutReview: undefined, before: undefined, from: 'cut', steps, status: 'running', approved: false, publishedAt: undefined, startedAt: Date.now(), finishedAt: undefined, error: undefined});
+      return json(res, 200, view(name));
+    }
+    // Open the cut of a video again, to change it. Nothing is re-edited until the new cut is approved.
+    if (parts[3] === 'recut' && req.method === 'POST') {
+      if (job.status === 'review') return json(res, 200, view(name));
+      if (running.size) return json(res, 409, {error: `"${[...running.keys()][0]}" is still editing. One edit runs at a time.`});
+      if (posting.has(name) || postingYoutube.has(name) || postingFacebook.has(name)) return json(res, 409, {error: 'This video is being posted. Wait for it to finish.'});
+      const held = heldBySchedule(name);
+      if (held) return json(res, 409, {error: held});
+      if (job.settings.film) return json(res, 409, {error: 'This edit follows a hand-timed animation, so its cut is fixed.'});
+      if (!existsSync(job.source)) return json(res, 409, {error: 'The original take is no longer on this machine.'});
+      const heard = !!job.steps.transcribe && existsSync(path.join(runsDir, name, 'words.raw.json'));
+      start({...job, cutReview: true, before: {from: job.from, steps: job.steps, startedAt: job.startedAt, finishedAt: job.finishedAt}, from: heard ? 'cut' : 'transcribe', steps: heard ? {transcribe: job.steps.transcribe} : {}, status: 'running', startedAt: Date.now(), finishedAt: undefined, error: undefined});
+      return json(res, 200, view(name));
+    }
+    // Leave the cut as it was: the video already made stays as it is.
+    if (parts[3] === 'cut' && parts[4] === 'cancel' && req.method === 'POST') {
+      if (job.status !== 'review') return json(res, 409, {error: 'This video is not waiting for its cut to be approved.'});
+      if (!existsSync(path.join(runsDir, name, 'final.mp4'))) return json(res, 409, {error: 'There is no finished video to go back to. Approve the cut, or delete this video.'});
+      save({...job, ...job.before, before: undefined, status: 'done'});
       return json(res, 200, view(name));
     }
 
@@ -1126,4 +1531,10 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => console.log(`Rex Systems is at http://localhost:${PORT}`));
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Rex Systems is at http://localhost:${PORT}`);
+  // Anything that went out while the app was off.
+  void syncScheduled();
+  void followYoutube();
+  void followFacebook();
+});

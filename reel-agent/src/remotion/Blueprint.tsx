@@ -3,14 +3,15 @@ import {createTikTokStyleCaptions, type Caption} from '@remotion/captions';
 import {Video} from '@remotion/media';
 import {AbsoluteFill, Sequence, staticFile, useCurrentFrame, useVideoConfig} from 'remotion';
 import {FLECKS, GRAIN, MOTTLE} from '../blueprint/paper';
-import {H, plan, poseAt, speakerAt, SPEAKER_DROP, W, type Plan, type Pose} from '../blueprint/plan';
+import {H, laid, plan, poseAt, speakerAt, SPEAKER_DROP, W, type Plan, type Pose} from '../blueprint/plan';
 import type {Brand, ReelProps, Word} from '../types';
 import {CardView, HeadlineLines, POSTER, snap, SWISS} from './BlueprintCards';
 
 /**
  * The blueprint style. The story is laid out once on one sheet of dark blue paper, and nothing on it moves: the
- * camera does. It settles on each card as its line is said, creeps closer while it stays, and glides to the next
- * along a pinned thread, drawing back as it crosses and closing in again. The speaker stands in front of the sheet,
+ * camera does. It settles on each section of the story as its first line is said, creeps closer while it stays, and
+ * glides to the next along a pinned thread, drawing back as it crosses and closing in again. While it stays, each
+ * further card of the section is laid where it is looking, a print thrown onto the pile of the ones before. The speaker stands in front of the sheet,
  * outside the camera, and so do the captions, so both keep still enough to watch.
  */
 
@@ -150,11 +151,31 @@ const Sheet: React.FC<{p: Plan; brand: Brand; frame: number; fps: number; z: num
         // The first card is stamped onto the sheet from far too close, and at the very end it is taken off again.
         const stamp = k === 0 && frame < 7 ? 1 - Math.pow(2, (-10 * frame) / 6) : 1;
         if (k === 0 && gone >= 1) return null;
-        return (
-          <div key={k} style={{position: 'absolute', left: s.box.x, top: s.box.y, width: s.box.w, height: s.box.h, transformOrigin: '50% 45%', transform: stamp < 1 ? `scale(${(2.7 - 1.7 * stamp).toFixed(3)})` : undefined, filter: stamp < 1 ? `blur(${(12 * (1 - stamp)).toFixed(1)}px)` : undefined, opacity: k === 0 ? 1 - gone : 1}}>
-            <CardView card={s.card} f={frame - s.at} frames={s.to - s.at} fps={fps} first={k === 0} hit={p.hit} shrink={p.shrink} top={s.box.y - s.y} speaker={s.speaker} brand={brand} />
-          </div>
-        );
+        return s.layers.map((l, j) => {
+          const lie = laid(s.layers, j, frame);
+          if (!lie) return null;
+          // A print laid on a pile is thrown down from close, a little crooked, and lands square. The print it covers
+          // is knocked a little crooked itself and falls into shade, its edge left showing; the type it replaces goes.
+          const print = l.card.type === 'evidence';
+          const fall = print && lie.land < 1 ? 1 - Math.pow(2, -10 * lie.land) : 1;
+          const side = j % 2 ? 1 : -1;
+          const down = Math.min(1, lie.under);
+          const moves = [
+            stamp < 1 ? `scale(${(2.7 - 1.7 * stamp).toFixed(3)})` : '',
+            fall < 1 ? `scale(${(1.4 - 0.4 * fall).toFixed(3)}) rotate(${(side * 3 * (1 - fall)).toFixed(2)}deg)` : '',
+            down > 0 ? `translate(${(side * 14 * down).toFixed(1)}px, ${(-6 * down).toFixed(1)}px) rotate(${(side * 1.6 * down).toFixed(2)}deg)` : '',
+            lie.gone > 0 ? `scale(${(1 - 0.06 * lie.gone).toFixed(3)})` : '',
+          ].filter(Boolean);
+          const soft = stamp < 1 ? 12 * (1 - stamp) : fall < 1 ? 7 * (1 - fall) : 0;
+          const shade = 1 - 0.26 * down - 0.12 * clamp01(lie.under - 1);
+          const filters = [soft > 0 ? `blur(${soft.toFixed(1)}px)` : '', shade < 1 ? `brightness(${shade.toFixed(3)})` : ''].filter(Boolean);
+          const opacity = (k === 0 ? 1 - gone : 1) * (print ? Math.min(1, lie.land * 4) : 1) * (1 - lie.gone) * (1 - clamp01(lie.under - 2));
+          return (
+            <div key={`${k}.${j}`} style={{position: 'absolute', left: l.box.x, top: l.box.y, width: l.box.w, height: l.box.h, transformOrigin: '50% 45%', transform: moves.length ? moves.join(' ') : undefined, filter: filters.length ? filters.join(' ') : undefined, opacity}}>
+              <CardView card={l.card} f={frame - l.at} frames={l.to - l.at} fps={fps} first={k === 0} hit={p.hit} shrink={p.shrink} top={l.box.y - s.y} speaker={l.speaker} under={lie.under} brand={brand} />
+            </div>
+          );
+        });
       })}
       {p.map ? (
         <div style={{position: 'absolute', left: p.map.left, top: p.map.top}}>

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Music quiz</title>
+<style>
+  :root { --paper: #14233b; --card: #1c3050; --line: #2f4870; --ink: #eef2f8; --soft: #9fb0c9; --coral: #ff6b57; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; }
+  h1 { font-size: 15px; letter-spacing: .12em; text-transform: uppercase; color: var(--soft); margin: 0; font-weight: 600; }
+  .count { color: var(--soft); font-variant-numeric: tabular-nums; }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; margin-bottom: 26px; }
+  .bar i { display: block; height: 100%; background: var(--coral); border-radius: 2px; transition: width .3s; }
+  h2 { font-size: 34px; line-height: 1.1; margin: 0 0 6px; letter-spacing: -.01em; }
+  .kind { color: var(--coral); font-size: 13px; letter-spacing: .1em; text-transform: uppercase; font-weight: 600; }
+  .story { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 16px 0 26px; max-height: 210px; overflow: auto; color: #d6deeb; }
+  .ask { font-weight: 600; margin: 0 0 12px; }
+  .tracks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 560px) { .tracks { grid-template-columns: 1fr; } }
+  .track { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; align-items: center; gap: 12px; }
+  .track.playing { border-color: var(--coral); }
+  .track b { font-size: 22px; width: 26px; }
+  button { font: inherit; color: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: transparent; padding: 9px 14px; }
+  button:hover { border-color: var(--soft); }
+  button:focus-visible { outline: 2px solid var(--coral); outline-offset: 2px; }
+  .play { width: 96px; }
+  .pick { margin-left: auto; background: var(--coral); border-color: var(--coral); color: #1a0f0c; font-weight: 600; }
+  .pick:disabled { opacity: .35; cursor: default; }
+  .foot { display: flex; justify-content: space-between; margin-top: 18px; }
+  .quiet { color: var(--soft); border-color: transparent; padding-left: 0; }
+  .hint { color: var(--soft); font-size: 14px; margin-top: 10px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 18px; }
+  td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th { color: var(--soft); font-weight: 500; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Music quiz</h1><span class="count" id="count"></span></header>
+  <div class="bar"><i id="bar" style="width:0"></i></div>
+  <div id="q"></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[c]);
+const audio = new Audio();
+let q = null, playing = null, heard = new Set();
+
+function stop() {
+  audio.pause();
+  playing = null;
+  document.querySelectorAll('.track').forEach((el) => { el.classList.remove('playing'); el.querySelector('.play').textContent = 'Play'; });
+}
+audio.addEventListener('ended', stop);
+
+function play(i) {
+  const was = playing;
+  stop();
+  if (was === i) return;
+  audio.src = '/clip/' + encodeURIComponent(q.options[i]);
+  audio.play();
+  playing = i;
+  heard.add(i);
+  const el = document.querySelectorAll('.track')[i];
+  el.classList.add('playing');
+  el.querySelector('.play').textContent = 'Stop';
+  // A track can be picked once it has been heard.
+  el.querySelector('.pick').disabled = false;
+}
+
+async function send(path, body) {
+  stop();
+  await fetch(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body ?? {})});
+  load();
+}
+
+async function load() {
+  q = await (await fetch('/api/next')).json();
+  heard = new Set();
+  if (q.done) {
+    $('count').textContent = 'Done';
+    $('bar').style.width = '100%';
+    $('q').innerHTML = `<h2>That's all ${q.total} questions.</h2>
+      <p>Your answers are saved. Tell Claude you have finished, and the music picker will be trained on them.</p>
+      <table><tr><th>Track</th><th>Picked</th><th>Offered</th></tr>${q.standings.map((s) => `<tr><td>${esc(s.track)}</td><td>${s.picked}</td><td>${s.offered}</td></tr>`).join('')}</table>
+      <div class="foot"><button class="quiet" onclick="send('/api/undo')">Back one question</button></div>`;
+    return;
+  }
+  $('count').textContent = `${q.n} of ${q.total}`;
+  $('bar').style.width = `${((q.n - 1) / q.total) * 100}%`;
+  $('q').innerHTML = `<div class="kind">${esc(q.story.kind)}</div>
+    <h2>${esc(q.story.title)}</h2>
+    <div class="story">${esc(q.story.text)}</div>
+    <p class="ask">Which track should play under this story?</p>
+    <div class="tracks">${q.options.map((t, i) => `<div class="track"><b>${'ABCD'[i]}</b><button class="play" onclick="play(${i})">Play</button><button class="pick" disabled onclick="send('/api/answer', {pick: q.options[${i}]})">Pick</button></div>`).join('')}</div>
+    <p class="hint">Play a track to be able to pick it. The tracks are unnamed so only the sound decides.</p>
+    <div class="foot">${q.n > 1 ? `<button class="quiet" onclick="send('/api/undo')">Back one question</button>` : '<span></span>'}<button onclick="send('/api/answer', {pick: null})">None of these fit</button></div>`;
+}
+load();
+</script>
+</body>
+</html>
